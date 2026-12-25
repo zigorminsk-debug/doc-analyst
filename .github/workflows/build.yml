@@ -16,6 +16,10 @@ jobs:
     name: Сборка Setup-exe (Windows)
     runs-on: windows-latest
 
+    permissions:
+      contents: write
+      actions: read
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -53,23 +57,14 @@ jobs:
           compression-level: 9
 
       - name: Create numbered release (номер = номер запуска)
-        shell: bash
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Сборка №${{ github.run_number }} — v1.0.${{ github.run_number }}
+          body: |
+            Автосборка из ветки `${{ github.ref_name }}` (коммит `${{ github.sha }}`).
+            * Номер сборки: ${{ github.run_number }}
+            * Версия приложения: v1.0.${{ github.run_number }}
+          files: dist/*.exe
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -e
-          n="${{ github.run_number }}"
-          v="1.0.${n}"
-          tag="v${v}"
-          exe=$(ls dist/*.exe | head -n 1)
-          title="Сборка №${n} — ${v}"
-          notes="Автосборка из ветки \`${{ github.ref_name }}\` (коммит \`${{ github.sha }}\`).
-          * Номер сборки: ${n}
-          * Версия приложения: ${v}
-          * Сопровождающий архив со сборкой: artifact DocAnalyst-Build-${n}"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Release $tag уже существует — обновление артефакта"
-            gh release upload "$tag" "$exe" --clobber
-          else
-            gh release create "$tag" "$exe" --title "$title" --notes "$notes" --repo "${{ github.repository }}"
-          fi
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
