@@ -86,7 +86,14 @@
             <h1>Анализ документов</h1>
             <p id="topbar-sub" class="muted"></p>
           </div>
-          <span id="build-badge" class="build-badge"></span>
+          <div class="topbar-actions">
+            <button id="btn-registry" class="btn btn-ghost" disabled>
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" style="vertical-align:-2px;margin-right:7px"><path d="M3 5h18M3 12h18M3 19h18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+              Реестр документов
+              <span id="btn-registry-count" class="count-badge">0</span>
+            </button>
+            <span id="build-badge" class="build-badge"></span>
+          </div>
         </header>
 
         <section class="card" id="analysis-card">
@@ -153,6 +160,30 @@
         </div>
       </div>
     </main>
+  </div>
+
+  <div id="registry-backdrop" class="registry-backdrop" hidden>
+    <div class="registry-panel" role="dialog" aria-modal="true" aria-labelledby="registry-title">
+      <div class="registry-head">
+        <div class="registry-head-text">
+          <h2 id="registry-title">Реестр документов</h2>
+          <p id="registry-meta" class="muted tiny"></p>
+        </div>
+        <div class="registry-head-actions">
+          <span id="registry-search-note" class="muted tiny"></span>
+          <button id="registry-close" class="btn btn-ghost">Закрыть</button>
+        </div>
+      </div>
+      <div class="registry-table-wrap">
+        <table class="registry-table">
+          <thead id="registry-head"></thead>
+          <tbody id="registry-rows"></tbody>
+        </table>
+      </div>
+      <div class="registry-foot">
+        <span id="registry-foot-text" class="muted tiny"></span>
+      </div>
+    </div>
   </div>
 
   <div id="modal-backdrop" hidden>

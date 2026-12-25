@@ -26,7 +26,9 @@
     analysis: null,
     compare: { enabled: false, aPath: null, bPath: null, result: null },
     journal: { sources: true, addenda: true, compare: true },
-    search: ''
+    search: '',
+    registryOpen: false,
+    registrySort: { col: 'name', dir: 1 }
   };
 
   const ICON_FILE = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>';
@@ -79,6 +81,157 @@
 
   function otherDocs() {
     return state.documents.filter(d => d.path !== state.primaryPath);
+  }
+
+  // ---------- registry table ----------
+  const REGISTRY_COLS = {
+    name: { title: 'Документ', kind: 'text', get: d => d.name || '' },
+    type: { title: 'Тип', kind: 'text', get: d => d.type || '' },
+    counterparty: { title: 'Контрагент', kind: 'text', get: d => (d.fields && d.fields.counterparty) || '' },
+    number: { title: 'Номер договора', kind: 'text', get: d => (d.fields && d.fields.number) || '' },
+    date: { title: 'Дата договора', kind: 'date', get: d => (d.fields && d.fields.date) || '' },
+    subject: { title: 'Предмет', kind: 'text', get: d => (d.fields && d.fields.subject) || '' },
+    validity: { title: 'Срок действия', kind: 'text', get: d => (d.fields && d.fields.validity) || '' },
+    start_date: { title: 'Начало', kind: 'date', get: d => (d.fields && d.fields.start_date) || '' },
+    end_date: { title: 'Окончание', kind: 'date', get: d => (d.fields && d.fields.end_date) || '' },
+    amount: { title: 'Сумма', kind: 'amount', get: d => (d.fields && d.fields.amount) || '' },
+    payment: { title: 'Условия оплаты', kind: 'text', get: d => (d.fields && d.fields.payment) || '' },
+    penalties: { title: 'Штрафы', kind: 'text', get: d => (d.fields && d.fields.penalties) || '' }
+  };
+
+  function parseRuDate(s) {
+    const m = String(s || '').match(/(\d{1,2})\.(\d{1,2})\.(\d{4})/);
+    if (!m) return null;
+    const d = new Date(+m[3], +m[2] - 1, +m[1]);
+    return isNaN(d.getTime()) ? null : d.getTime();
+  }
+
+  function parseAmount(s) {
+    const digits = String(s || '').replace(/[^\d]/g, '');
+    return digits ? Number(digits) : null;
+  }
+
+  function registryCols() {
+    const pts = POINTS_META.filter(p => state.selectedPoints.has(p.id)).map(p => p.id);
+    pts.forEach(id => { if (!REGISTRY_COLS[id]) REGISTRY_COLS[id] = { title: id, kind: 'text', get: () => '' }; });
+    return ['name', 'type', ...pts];
+  }
+
+  function registrySortedRows() {
+    const q = String(state.search || '').trim().toLowerCase();
+    const rows = state.documents.filter(d => !q || d.name.toLowerCase().includes(q) || d.relPath.toLowerCase().includes(q));
+    const { col, dir } = state.registrySort;
+    if (!col || !REGISTRY_COLS[col]) return rows;
+    const meta = REGISTRY_COLS[col];
+    return rows.slice().sort((a, b) => {
+      const av = meta.get(a); const bv = meta.get(b);
+      const aEmpty = av === null || av === undefined || String(av).trim() === '';
+      const bEmpty = bv === null || bv === undefined || String(bv).trim() === '';
+      if (aEmpty && bEmpty) return 0;
+      if (aEmpty) return 1;
+      if (bEmpty) return -1;
+      let cmp;
+      if (meta.kind === 'date') {
+        const at = parseRuDate(av); const bt = parseRuDate(bv);
+        if (at === null && bt === null) cmp = 0;
+        else if (at === null) cmp = 1;
+        else if (bt === null) cmp = -1;
+        else cmp = at - bt;
+      } else if (meta.kind === 'amount') {
+        const an = parseAmount(av); const bn = parseAmount(bv);
+        if (an === null && bn === null) cmp = 0;
+        else if (an === null) cmp = 1;
+        else if (bn === null) cmp = -1;
+        else cmp = an - bn;
+      } else {
+        cmp = String(av).localeCompare(String(bv), 'ru', { numeric: true, sensitivity: 'base' });
+      }
+      return cmp * dir;
+    });
+  }
+
+  function sortArrow(colId) {
+    if (state.registrySort.col !== colId) return '';
+    return state.registrySort.dir === 1 ? '▲' : '▼';
+  }
+
+  function renderRegistryTable() {
+    const backdrop = $('registry-backdrop');
+    if (!backdrop) return;
+    if (!state.registryOpen) { backdrop.hidden = true; return; }
+    backdrop.hidden = false;
+
+    const q = String(state.search || '').trim();
+    const rows = registrySortedRows();
+    const cols = registryCols();
+    const hiddenCount = rows.length === 0 ? 0 : state.documents.length - rows.length;
+
+    const meta = $('registry-meta');
+    if (meta) {
+      const sel = POINTS_META.filter(p => state.selectedPoints.has(p.id));
+      meta.textContent = `${rows.length} ${plural(rows.length, 'документ', 'документа', 'документов')}` +
+        (q ? ` (фильтр: «${q}»)` : '') +
+        (sel.length ? ` · показаны параметры: ${sel.map(p => p.title.toLowerCase()).join(', ')}` : ' · выберите пункты анализа в «Пунктах анализа» для отображения колонок');
+    }
+
+    const searchNote = $('registry-search-note');
+    if (searchNote) searchNote.textContent = hiddenCount > 0 ? `скрыто фильтром: ${hiddenCount}` : '';
+
+    const head = $('registry-head');
+    if (head) {
+      head.innerHTML = `<tr>${cols.map(c => `<th class="col-${c}"><button type="button" class="registry-sort-btn" data-col="${c}"><span class="sort-label">${esc(REGISTRY_COLS[c].title)}</span><span class="sort-arrow">${sortArrow(c)}</span></button></th>`).join('')}</tr>`;
+    }
+
+    const tbody = $('registry-rows');
+    if (tbody) {
+      if (!rows.length) {
+        tbody.innerHTML = `<tr><td colspan="${cols.length}" class="registry-muted" style="text-align:center;padding:26px">${q ? 'По фильтру ничего не найдено' : 'Нет документов'}</td></tr>`;
+      } else {
+        tbody.innerHTML = rows.map((d) => {
+          const isPrimary = d.path === state.primaryPath;
+          const status = d._status || 'cached';
+          const statusHtml = status === 'new'
+            ? '<span class="doc-status new registry-status">новый</span>'
+            : status === 'changed'
+              ? '<span class="doc-status changed registry-status">изменён</span>'
+              : '';
+          const nameCell = `<td class="col-name"><span class="registry-name">${statusHtml}${esc(d.name)}</span></td>`;
+          const typeCell = `<td class="col-type">${badgeHtml(d.type)}</td>`;
+          const cells = cols.slice(2).map(c => {
+            const v = (d.fields && c !== 'name' && c !== 'type') ? (REGISTRY_COLS[c] ? REGISTRY_COLS[c].get(d) : '') : '';
+            return `<td class="col-${c} registry-cell-trunc">${v ? esc(v) : '<span class="registry-muted">—</span>'}</td>`;
+          }).join('');
+          return `<tr data-path="${esc(d.path)}" class="${isPrimary ? 'row-primary' : ''}" title="${esc(d.relPath)}">${nameCell}${typeCell}${cells}</tr>`;
+        }).join('');
+      }
+    }
+
+    const foot = $('registry-foot-text');
+    if (foot) {
+      const { col, dir } = state.registrySort;
+      foot.textContent = rows.length
+        ? `Сортировка: ${REGISTRY_COLS[col] ? REGISTRY_COLS[col].title : col} (${dir === 1 ? 'по возрастанию' : 'по убыванию'}) · клик по заголовку — сменить сортировку`
+        : '';
+    }
+
+    const btn = $('btn-registry');
+    const badge = $('btn-registry-count');
+    if (btn) btn.disabled = !state.documents.length;
+    if (badge) badge.textContent = String(state.documents.length);
+  }
+
+  function toggleRegistry(open) {
+    state.registryOpen = open === undefined ? !state.registryOpen : open;
+    renderRegistryTable();
+  }
+
+  function sortRegistryBy(colId) {
+    if (state.registrySort.col === colId) {
+      state.registrySort.dir = state.registrySort.dir === 1 ? -1 : 1;
+    } else {
+      state.registrySort = { col: colId, dir: 1 };
+    }
+    renderRegistryTable();
   }
 
   // ---------- init ----------
@@ -146,12 +299,23 @@
     $('btn-open-folder').addEventListener('click', async () => {
       if (state.folderPath) await window.api.openFolder(state.folderPath);
     });
+    $('btn-registry').addEventListener('click', () => toggleRegistry());
+    $('registry-close').addEventListener('click', () => toggleRegistry(false));
+    $('registry-backdrop').addEventListener('click', (e) => { if (e.target === $('registry-backdrop')) toggleRegistry(false); });
+    $('registry-head').addEventListener('click', (e) => {
+      const btn = e.target.closest('.registry-sort-btn');
+      if (btn) sortRegistryBy(btn.dataset.col);
+    });
+    $('registry-rows').addEventListener('click', (e) => {
+      const tr = e.target.closest('tr[data-path]');
+      if (tr) openDocModal(tr.dataset.path);
+    });
     $('btn-clear-cache').addEventListener('click', async () => {
       if (!state.folderPath) return;
       await window.api.clearCache(state.folderPath);
       await loadFolder(state.folderPath);
     });
-    $('docs-search').addEventListener('input', (e) => { state.search = e.target.value; renderDocsList(); });
+    $('docs-search').addEventListener('input', (e) => { state.search = e.target.value; renderDocsList(); renderRegistryTable(); });
     $('docs-list').addEventListener('click', onDocListClick);
     $('primary-select').addEventListener('change', onPrimaryChange);
 
@@ -175,7 +339,11 @@
     $('modal-open-in-os').addEventListener('click', async () => {
       if (state.openedPath) await window.api.openDocument(state.openedPath);
     });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (state.registryOpen) toggleRegistry(false);
+      else closeModal();
+    });
 
     $('journal-view').addEventListener('click', onJournalClick);
   }
@@ -224,6 +392,8 @@
       $('btn-open-folder').disabled = true;
       $('btn-clear-cache').disabled = true;
       $('scan-info').innerHTML = '';
+      state.registryOpen = false;
+      renderRegistryTable();
       return;
     }
 
@@ -250,12 +420,14 @@
     renderChecklist();
     renderRegistry();
     renderJournal();
+    renderRegistryTable();
   }
 
   function selectAll() {
     state.selectedPoints = new Set(POINTS_META.map(p => p.id));
     renderChecklist();
     renderJournal();
+    renderRegistryTable();
   }
 
   function onPointChange(e) {
@@ -267,6 +439,7 @@
     const label = input.closest('.point-item');
     if (label) label.classList.toggle('checked', input.checked);
     renderAnalysisButton();
+    renderRegistryTable();
     runAnalysis(false);
   }
 
@@ -315,6 +488,7 @@
   function renderAll(reRenderChecklist) {
     if (reRenderChecklist !== false) renderChecklist();
     renderDocsList();
+    renderRegistryTable();
     renderPrimarySelect();
     renderPrimaryMeta();
     renderRegistry();
@@ -356,6 +530,10 @@
 
   function renderDocsCount() {
     $('docs-count').textContent = String(state.documents.length);
+    const btn = $('btn-registry');
+    const badge = $('btn-registry-count');
+    if (btn) btn.disabled = !state.documents.length;
+    if (badge) badge.textContent = String(state.documents.length);
   }
 
   function renderDocsList() {
