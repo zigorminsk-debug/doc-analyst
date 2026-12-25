@@ -933,3 +933,27 @@ main.export-doc { background: #fff; color: #111827; font-family: 'Segoe UI', sys
 .export-registry-table .exp-status.expired { color: #b91c1c; }
 .export-registry-table td.clamp { max-width: 220px; word-wrap: break-word; }
 .export-foot { font-size: 10.5px; color: #94a3b8; margin-top: 18px; border-top: 1px solid #e2e8f0; padding-top: 8px; }
+
+/* ===== Folder summary + completeness ===== */
+.folder-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: center;
+  padding: 10px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(56,189,248,.07), rgba(56,189,248,.02));
+}
+.folder-summary[hidden] { display: none; }
+.folder-stat { display: inline-flex; align-items: baseline; gap: 6px; font-size: 13px; color: var(--text-soft); }
+.folder-stat b { font-size: 16px; font-weight: 800; color: #fff; letter-spacing: -.2px; }
+.folder-stat .folder-stat-label { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--sidebar-muted); }
+.folder-summary .folder-sep { color: var(--border-strong); }
+.folder-status-chip { padding: 2px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; }
+.folder-status-chip.active { background: rgba(16,185,129,.14); color: #065f46; }
+.folder-status-chip.expiring { background: rgba(245,158,11,.16); color: #92400e; }
+.folder-status-chip.expired { background: rgba(239,68,68,.14); color: #b91c1c; }
+.folder-status-chip.none { background: rgba(148,163,184,.14); color: #475569; }
+.completeness-line { font-size: 12px; margin: 6px 0 0; }
+.completeness-line b { color: #60a5fa; }

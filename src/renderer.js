@@ -791,6 +791,8 @@
       $('primary-card').hidden = true;
       $('docs-count').textContent = '0';
       $('topbar-sub').textContent = 'Папка пуста';
+      { const b = $('folder-summary'); if (b) b.hidden = true; }
+      { const c = $('completeness-line'); if (c) c.textContent = ''; }
       $('docs-list').innerHTML = '';
       $('btn-open-folder').disabled = true;
       $('btn-clear-cache').disabled = true;
@@ -904,6 +906,8 @@
     renderCompare();
     renderTopbar();
     renderDocsCount();
+    renderFolderSummary();
+    renderCompleteness();
   }
 
   function renderTopbar() {
@@ -1079,6 +1083,65 @@
         </div>
       `;
     }).join('');
+  }
+
+  function formatMoney(n) {
+    if (!Number.isFinite(n)) return '—';
+    return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  }
+
+  function folderSummaryData() {
+    const docs = state.documents || [];
+    let contracts = 0, addenda = 0;
+    const status = { active: 0, expiring: 0, expired: 0, none: 0 };
+    let totalAmount = 0;
+    let amountCount = 0;
+    const suppliers = new Set();
+    const buyers = new Set();
+    for (const d of docs) {
+      if (d.type === 'допсоглашение') addenda++;
+      else contracts++;
+      const st = validityStatusOf(d);
+      status[st.id] = (status[st.id] || 0) + 1;
+      const fields = d.fields || {};
+      const amt = parseAmount(fields.amount);
+      if (amt !== null) { totalAmount += amt; amountCount++; }
+      if (fields.supplier) suppliers.add(fields.supplier);
+      if (fields.buyer) buyers.add(fields.buyer);
+    }
+    return { total: docs.length, contracts, addenda, status, totalAmount, amountCount, supplierCount: suppliers.size, buyerCount: buyers.size };
+  }
+
+  function renderFolderSummary() {
+    const box = $('folder-summary');
+    if (!box) return;
+    if (!state.documents || !state.documents.length) { box.hidden = true; return; }
+    const data = folderSummaryData();
+    const parts = [];
+    parts.push(`<span class="folder-stat"><b>${data.total}</b><span class="folder-stat-label">${plural(data.total, 'документ', 'документа', 'документов')}</span></span>`);
+    if (data.addenda) parts.push(`<span class="folder-stat"><b>${data.addenda}</b><span class="folder-stat-label">${plural(data.addenda, 'допсоглашение', 'допсоглашения', 'допсоглашений')}</span></span>`);
+    if (data.amountCount) parts.push(`<span class="folder-stat"><b>${formatMoney(data.totalAmount)}</b><span class="folder-stat-label">сумма · ${data.amountCount} ${plural(data.amountCount, 'документ', 'документа', 'документов')}</span></span>`);
+    if (data.supplierCount) parts.push(`<span class="folder-stat"><b>${data.supplierCount}</b><span class="folder-stat-label">${plural(data.supplierCount, 'поставщик', 'поставщика', 'поставщиков')}</span></span>`);
+    if (data.buyerCount) parts.push(`<span class="folder-stat"><b>${data.buyerCount}</b><span class="folder-stat-label">${plural(data.buyerCount, 'покупатель', 'покупателя', 'покупателей')}</span></span>`);
+    const chip = (id, label) => data.status[id] ? `<span class="folder-status-chip ${id}">${label} · ${data.status[id]}</span>` : '';
+    parts.push(`<span class="folder-sep">|</span>`);
+    parts.push(chip('active', 'Активны'));
+    parts.push(chip('expiring', 'Истекают'));
+    parts.push(chip('expired', 'Истекли'));
+    parts.push(chip('none', 'Без срока'));
+    box.innerHTML = parts.join(' ');
+    box.hidden = false;
+  }
+
+  function renderCompleteness() {
+    const line = $('completeness-line');
+    const doc = primaryDoc();
+    if (!line || !doc) { if (line) line.textContent = ''; return; }
+    const fields = doc.fields || {};
+    const found = POINTS_META.filter(p => fields[p.id]).length;
+    const total = POINTS_META.length;
+    const pct = total ? Math.round(found / total * 100) : 0;
+    line.innerHTML = `Полнота извлечения полей для главного документа: <b>${found}/${total}</b> (${pct}%)`;
   }
 
   // ---------- PDF export ----------
