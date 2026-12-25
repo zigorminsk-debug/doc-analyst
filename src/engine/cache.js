@@ -71,7 +71,7 @@ function cache_files_for_folder(cachedFolder) {
  * Объединяет текущий список документов и кэш.
  * Возвращает { documents, info }.
  */
-async function applyCache({ folderPath, documents, cachePath, readDocumentText, parser }) {
+async function applyCache({ folderPath, documents, cachePath, readDocumentText, parser, onProgress }) {
   const key = normalizeFolderPath(folderPath);
   const cache = loadCache(cachePath);
   const cachedFolder = (cache.folders && cache.folders[key]) || null;
@@ -86,12 +86,15 @@ async function applyCache({ folderPath, documents, cachePath, readDocumentText, 
   let changedCount = 0;
   let reused = 0;
   // documents is already sorted by relPath
+  let processed = 0;
   for (const doc of documents) {
     let stat;
     try { stat = fs.statSync(doc.path); } catch (e) { stat = null; }
     const rec = cachedFiles[doc.relPath];
     const matches = rec && stat && rec.size === stat.size && rec.mtimeMs === stat.mtimeMs;
     if (matches) {
+      processed++;
+      if (onProgress) onProgress({ current: processed, total: documents.length, relPath: String(doc.relPath || ''), name: doc.name || '', needsRead: false });
       result.documents.push({
         ...doc,
         text: rec.text || '',
@@ -104,6 +107,8 @@ async function applyCache({ folderPath, documents, cachePath, readDocumentText, 
       reused++;
       continue;
     }
+    processed++;
+    if (onProgress) onProgress({ current: processed, total: documents.length, relPath: String(doc.relPath || ''), name: doc.name || '', needsRead: true });
     // new or changed — read fresh
     let readResult;
     try {

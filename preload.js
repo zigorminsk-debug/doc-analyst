@@ -15,7 +15,10 @@ const api = {
   getAppInfo: () => ipcRenderer.invoke('info:get'),
   navigate: (page) => ipcRenderer.invoke('win:navigate', { page }),
   licenseStatus: () => ipcRenderer.invoke('license:status'),
-  licenseVerify: (code) => ipcRenderer.invoke('license:verify', { code })
+  licenseVerify: (code) => ipcRenderer.invoke('license:verify', { code }),
+  onProgress: (callback) => ipcRenderer.on('status:progress', (_event, payload) => {
+    if (typeof callback === 'function') callback(payload);
+  })
 };
 
 contextBridge.exposeInMainWorld('api', api);

@@ -240,6 +240,12 @@ function verifyCode(code) {
   }
 }
 
+function sendStatus(payload) {
+  if (mainWindow && mainWindow.webContents && !mainWindow.webContents.isDestroyed()) {
+    try { mainWindow.webContents.send('status:progress', payload); } catch (e) { /* ignore */ }
+  }
+}
+
 // ---------- IPC ----------
 
 function registerIpc() {
@@ -256,14 +262,29 @@ function registerIpc() {
   ipcMain.handle('scan:folder', async (event, payload) => {
     const folderPath = payload && payload.folderPath;
     if (!folderPath || !fs.existsSync(folderPath)) return { folderPath: null, documents: [], scanInfo: null, error: 'Папка не найдена' };
+    sendStatus({ stage: 'scanning', message: 'Сканирование папки…' });
     const documents0 = scanDirectory(folderPath);
+    const total = documents0.length;
+    let sent = 0;
     const result = await cache.applyCache({
       folderPath,
       documents: documents0,
       cachePath: cacheFilePath(),
       readDocumentText,
-      parser
+      parser,
+      onProgress: (p) => {
+        const shouldSend = p.needsRead || sent % 25 === 0 || p.current === total;
+        if (!shouldSend) return;
+        sent++;
+        sendStatus({
+          stage: p.needsRead ? 'reading' : 'scanning',
+          message: p.needsRead ? `Чтение: ${p.name}` : `Сканирование: ${p.current} из ${total}`,
+          current: p.current,
+          total
+        });
+      }
     });
+    sendStatus({ stage: 'done', message: 'Сканирование завершено', current: total, total });
     session.folderPath = folderPath;
     session.documents = result.documents;
     return { folderPath, documents: result.documents, scanInfo: result.info };
@@ -276,6 +297,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('analyze:run', async (event, payload) => {
+    sendStatus({ stage: 'analyzing', message: 'Анализ документа…' });
     const folderPath = payload && payload.folderPath;
     const primaryPath = payload && payload.primaryPath;
     const pointIds = payload && payload.pointIds;
@@ -286,10 +308,12 @@ function registerIpc() {
       primaryPath,
       selectedPointIds: pointIds
     });
+    sendStatus({ stage: 'done', message: 'Анализ завершен' });
     return result;
   });
 
   ipcMain.handle('compare:run', async (event, payload) => {
+    sendStatus({ stage: 'analyzing', message: 'Сравнение документов…' });
     const aPath = payload && payload.aPath;
     const bPath = payload && payload.bPath;
     const docs = session.documents || [];

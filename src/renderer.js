@@ -234,11 +234,72 @@
     renderRegistryTable();
   }
 
+  // ---------- status bar ----------
+  function setStatus({ stage, text, percent, detail, indeterminate }) {
+    const bar = $('status-bar');
+    if (!bar) return;
+    const dot = $('status-dot');
+    const txt = $('status-text');
+    const fill = $('status-fill');
+    const percentEl = $('status-percent');
+    const detailEl = $('status-detail');
+    if (dot) dot.className = 'status-dot ' + (stage === 'done' ? 'done' : stage === 'error' ? 'error' : stage === 'idle' ? 'idle' : 'busy');
+    if (txt) txt.textContent = text || 'Готов';
+    if (fill) {
+      fill.className = 'status-fill' + (stage === 'done' ? ' done' : stage === 'error' ? ' error' : indeterminate ? ' indeterminate' : '');
+      fill.style.width = indeterminate ? '' : `${percent === null || percent === undefined ? 0 : Math.max(0, Math.min(100, percent))}%`;
+    }
+    if (percentEl) percentEl.textContent = stage === 'done' || stage === 'error' ? '' : (percent === null || percent === undefined ? '' : `${Math.round(percent)}%`);
+    if (detailEl) detailEl.textContent = detail || '';
+  }
+
+  function setIdleStatus() {
+    setStatus({ stage: 'idle', text: 'Готов', percent: null, detail: '' });
+  }
+
+  function statusFromScanInfo() {
+    const info = state.scanInfo;
+    if (!info || !info.total) return '';
+    const parts = [];
+    if (info.reused) parts.push(`${info.reused} из кэша`);
+    if (info.newCount) parts.push(`${info.newCount} новых`);
+    if (info.changedCount) parts.push(`${info.changedCount} изменено`);
+    if (info.removedCount) parts.push(`${info.removedCount} удалено`);
+    return parts.length ? parts.join(' · ') : `${info.total} ${plural(info.total, 'файл', 'файла', 'файлов')} · без изменений`;
+  }
+
+  function handleProgress(p) {
+    if (!p) return;
+    if (p.stage === 'scanning' || p.stage === 'reading') {
+      const total = p.total || 0;
+      const cur = p.current || 0;
+      const percent = total ? (cur / total) * 100 : null;
+      setStatus({
+        stage: 'working',
+        text: p.message || 'Выполняется…',
+        percent: total && cur ? percent : null,
+        indeterminate: !total,
+        detail: total ? `${cur}/${total}` : ''
+      });
+    } else if (p.stage === 'analyzing') {
+      setStatus({ stage: 'working', text: p.message || 'Анализ…', indeterminate: true, percent: null, detail: '' });
+    } else if (p.stage === 'done') {
+      const text = p.message || 'Готово';
+      setStatus({ stage: 'done', text, percent: 100, detail: statusFromScanInfo() });
+    } else if (p.stage === 'error') {
+      setStatus({ stage: 'error', text: p.message || 'Ошибка', percent: 0, detail: '' });
+    }
+  }
+
   // ---------- init ----------
   async function init() {
     bindEvents();
     bindExternalLinks();
+    if (window.api && typeof window.api.onProgress === 'function') {
+      window.api.onProgress((payload) => handleProgress(payload));
+    }
     await refreshAppInfo();
+    setIdleStatus();
   }
 
   function renderScanInfo() {
@@ -362,6 +423,7 @@
     state.folderPath = folderPath;
     state.analysis = null;
     state.compare = { enabled: state.compare.enabled, aPath: null, bPath: null, result: null };
+    setStatus({ stage: 'working', text: 'Сканирование папки…', indeterminate: true, percent: null, detail: '' });
 
     const result = await window.api.scanFolder(folderPath);
     if (!result) return;
@@ -394,8 +456,10 @@
       $('scan-info').innerHTML = '';
       state.registryOpen = false;
       renderRegistryTable();
+      setStatus({ stage: 'done', text: 'Готово', percent: 100, detail: 'В папке нет документов' });
       return;
     }
+    setStatus({ stage: 'done', text: 'Сканирование завершено', percent: 100, detail: statusFromScanInfo() });
 
     $('empty-content').hidden = true;
     $('welcome').hidden = true;
@@ -466,6 +530,7 @@
     }
     $('btn-run').disabled = true;
     $('btn-run').textContent = 'Анализируем…';
+    setStatus({ stage: 'working', text: 'Анализ документа…', indeterminate: true, percent: null, detail: '' });
     try {
       const result = await window.api.runAnalysis({
         folderPath: state.folderPath,
@@ -480,6 +545,7 @@
       $('btn-run').disabled = false;
       $('btn-run').textContent = 'Провести анализ';
     }
+    setStatus({ stage: 'done', text: 'Анализ завершен', percent: 100, detail: state.analysis ? `${state.analysis.stats ? state.analysis.stats.selectedPoints : 0} ${plural(state.analysis.stats ? state.analysis.stats.selectedPoints : 0, 'пункт', 'пункта', 'пунктов')} в реестре` : '' });
     renderRegistry();
     renderJournal();
   }
@@ -874,6 +940,7 @@
     if ($('compare-b').value) { state.compare.bPath = $('compare-b').value; }
     $('btn-compare').disabled = true;
     $('btn-compare').textContent = 'Сравниваем…';
+    setStatus({ stage: 'working', text: 'Сравнение документов…', indeterminate: true, percent: null, detail: '' });
     try {
       state.compare.result = await window.api.compareDocs({ aPath: state.compare.aPath, bPath: state.compare.bPath });
     } catch (e) {
@@ -882,6 +949,10 @@
     } finally {
       $('btn-compare').disabled = false;
       $('btn-compare').textContent = 'Сравнить';
+    }
+    if (state.compare.result) {
+      const diff = state.compare.result;
+      setStatus({ stage: 'done', text: 'Сравнение завершено', percent: 100, detail: `+${diff.diff.counts.add} / −${diff.diff.counts.del} строк · ${diff.changedFields} ${plural(diff.changedFields, 'пункт', 'пункта', 'пунктов')} различаются` });
     }
     renderCompare();
     renderJournal();
