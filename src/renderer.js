@@ -20,6 +20,7 @@
   const state = {
     folderPath: null,
     documents: [],
+    scanInfo: null,
     primaryPath: null,
     selectedPoints: new Set(),
     analysis: null,
@@ -83,7 +84,23 @@
   // ---------- init ----------
   async function init() {
     bindEvents();
+    bindExternalLinks();
     await refreshAppInfo();
+  }
+
+  function renderScanInfo() {
+    const box = $('scan-info');
+    if (!box) return;
+    const info = state.scanInfo;
+    if (!info || !info.total) { box.innerHTML = ''; return; }
+    const parts = [];
+    if (info.reused) parts.push(`<span class="scan-chip">${info.reused} из кэша</span>`);
+    if (info.newCount) parts.push(`<span class="scan-chip new">${info.newCount} новых</span>`);
+    if (info.changedCount) parts.push(`<span class="scan-chip changed">${info.changedCount} изменено</span>`);
+    if (info.removedCount) parts.push(`<span class="scan-chip removed">${info.removedCount} удалено</span>`);
+    box.innerHTML = parts.length
+      ? parts.join('')
+      : `<span class="scan-chip">${info.total} файлов · без изменений</span>`;
   }
 
   async function refreshAppInfo() {
@@ -96,10 +113,31 @@
       } else {
         badge.textContent = `Дев. сборка · v${info ? info.version : ''}`;
       }
+      const banner = $('dev-banner');
+      if (banner) banner.hidden = !(info && info.licenseState === 'disabled');
+      const about = $('about-build');
+      if (about) {
+        about.textContent = info
+          ? (info.buildNumber > 0 ? `Сборка №${info.buildNumber} · v${info.version}` : `Дев. версия v${info.version}`)
+          : '';
+      }
     } catch (e) {
       const badge = $('build-badge');
       if (badge) badge.textContent = '';
     }
+  }
+
+  function bindExternalLinks() {
+    document.addEventListener('click', (e) => {
+      const anchor = e.target.closest('a[href]');
+      if (!anchor) return;
+      const url = anchor.getAttribute('href');
+      if (!url) return;
+      if (/^(https:|tel:|mailto:)/i.test(url)) {
+        e.preventDefault();
+        window.api.openExternal(url);
+      }
+    });
   }
 
   function bindEvents() {
@@ -107,6 +145,11 @@
     $('btn-pick-hero').addEventListener('click', pickFolder);
     $('btn-open-folder').addEventListener('click', async () => {
       if (state.folderPath) await window.api.openFolder(state.folderPath);
+    });
+    $('btn-clear-cache').addEventListener('click', async () => {
+      if (!state.folderPath) return;
+      await window.api.clearCache(state.folderPath);
+      await loadFolder(state.folderPath);
     });
     $('docs-search').addEventListener('input', (e) => { state.search = e.target.value; renderDocsList(); });
     $('docs-list').addEventListener('click', onDocListClick);
@@ -157,11 +200,14 @@
     state.search = '';
     $('docs-search').value = '';
     state.documents = result.documents || [];
+    state.scanInfo = result.scanInfo || null;
     state.documents.forEach((d, i) => { d._index = i; });
 
     $('folder-path').textContent = folderPath;
     $('folder-path').classList.add('has-path');
     $('btn-open-folder').disabled = false;
+    $('btn-clear-cache').disabled = false;
+    renderScanInfo();
 
     if (!state.documents.length) {
       $('welcome').hidden = true;
@@ -175,6 +221,9 @@
       $('docs-count').textContent = '0';
       $('topbar-sub').textContent = 'Папка пуста';
       $('docs-list').innerHTML = '';
+      $('btn-open-folder').disabled = true;
+      $('btn-clear-cache').disabled = true;
+      $('scan-info').innerHTML = '';
       return;
     }
 
@@ -317,17 +366,25 @@
       box.innerHTML = '<div class="muted tiny" style="padding:10px 4px">Документы не найдены</div>';
       return;
     }
-    box.innerHTML = filtered.map(d => `
+    box.innerHTML = filtered.map(d => {
+      const status = d._status || 'cached';
+      const statusHtml = status === 'new'
+        ? '<span class="doc-status new">новый</span>'
+        : status === 'changed'
+          ? '<span class="doc-status changed">изменён</span>'
+          : '';
+      return `
       <div class="doc-item ${d.path === state.primaryPath ? 'is-primary' : ''}" data-path="${esc(d.path)}" title="Сделать главным: ${esc(d.name)}">
         <span class="doc-item-main">
-          <div class="doc-item-name">${esc(d.name)}</div>
+          <div class="doc-item-name">${statusHtml}${esc(d.name)}</div>
           <div class="doc-item-meta">${badgeHtml(d.type)} ${esc((d.fields && d.fields.counterparty) || '')}</div>
         </span>
         <span class="doc-item-actions">
           <button class="doc-icon-btn" data-action="view" title="Открыть документ">${ICON_EYE}</button>
         </span>
       </div>
-    `).join('');
+    `;
+    }).join('');
   }
 
   function onDocListClick(e) {

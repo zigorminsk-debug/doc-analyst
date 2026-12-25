@@ -25,7 +25,9 @@
           Выбрать папку
         </button>
         <div id="folder-path" class="folder-path muted">Папка не выбрана</div>
+        <div id="scan-info" class="scan-info"></div>
         <button id="btn-open-folder" class="btn btn-ghost btn-block" disabled>Открыть Windows Проводником</button>
+        <button id="btn-clear-cache" class="btn btn-ghost btn-block" disabled>Очистить кэш анализа</button>
       </section>
 
       <section class="card" id="primary-card" hidden>
@@ -49,9 +51,24 @@
         </label>
         <div class="muted tiny">Включает блок «Сравнение документов» и добавляет сравнение в журнал.</div>
       </section>
+
+      <section class="card about-card">
+        <div class="about-head">Разработчик</div>
+        <div class="about-name">Компьютерная безопасность</div>
+        <div class="about-line">г. Минск, ул. Фабрициуса 9</div>
+        <div class="about-line"><a href="mailto:info@csl.by">info@csl.by</a></div>
+        <div class="about-line"><a href="tel:+375293371412">+375 29 337 14 12</a></div>
+        <div class="about-line"><a href="https://csl.by">csl.by</a></div>
+        <div class="about-line muted tiny">Пн–Пт 9:00–17:00</div>
+        <div id="about-build" class="about-line muted tiny"></div>
+      </section>
     </aside>
 
     <main class="main">
+      <div id="dev-banner" class="dev-banner" hidden>
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M10.3 3.9 1.8 18a1 1 0 0 0 .9 1.5h17.6a1 1 0 0 0 .9-1.5L13.7 3.9a2 2 0 0 0-3.4 0z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12 9v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="16.5" r="0.9" fill="currentColor"/></svg>
+        <span>Лицензия не настроена — режим разработки. Активация отключена (нет ключа активации).</span>
+      </div>
       <div id="welcome" class="welcome">
         <div class="welcome-hero">
           <img src="../assets/icon.png" alt="" class="welcome-icon">

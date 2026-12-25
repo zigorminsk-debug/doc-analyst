@@ -19,6 +19,15 @@ GUI — HTML/CSS/JavaScript (Electron), установочный `Setup`-exe с�
   и выгружать в печать «как бумажник».
 - **Сравнение документов** — отдельный чекбокс включает режим сравнения двух документов:
   сравнение полей (расхождения) и построчный diff между версиями.
+- **Инкрементальный анализ** — при каждом запуске приложение не пересчитывает всю папку заново:
+  файлы, не изменившиеся (размер + время изменения), берутся из кэша (`analysis-cache.json`
+  в userData пользователя). Пересчитываются только новые или изменённые файлы; удалённые —
+  фиксируются в журнале scanInfo.
+- **Активация лицензией Google Authenticator** — программа требует 6-значный код Google Authenticator,
+  подтверждающий право владения. После успешной активации программа работает только на
+  компьютере, где активирована (привязка к MachineGuid Windows через хэш machine-id).
+- **Данные разработчика** — в боковой панели указано название, адрес, телефон, e-mail и часы работы
+  компании.
 
 ## Как пользоваться
 
@@ -35,15 +44,41 @@ GUI — HTML/CSS/JavaScript (Electron), установочный `Setup`-exe с�
    двух документов в виде сравнения полей и diff строк. Включая чекбокс в журнале, вы
    добавляете сравнение в печатную версию.
 
+## Активация лицензии
+
+Программа требует 6-значный код **Google Authenticator** при первом запуске.
+Секрет TOTP хранится в `assets/license.json` (собирается в CI из секрета репозитория
+`LICENSE_SECRET`, генерируется командой:
+
+```bash
+node scripts/generate-license.js
+```
+
+и передаётся в зависимости от использования:
+
+- для **GitHub Actions**: заполнить секрет репозитория `LICENSE_SECRET`
+  (Settings → Secrets and variables → Actions) и добавить шаг
+  `node scripts/write-license-secret.js` в workflow;
+- для **локальной разработки**: создать `assets/license-secret.json`
+  со секретом (этот файл не попадает в git) или оставить `LICENSE_SECRET`
+  в окружении — файл `assets/license.json` создастся автоматически
+  и программа будет работать в режиме «разработка (без активации)» с пометкой в интерфейсе.
+
+После активации программа работает только на том компьютере, где была активирована:
+активация привязана к MachineGuid Windows (хэш в `license.json` в userData пользователя).
+На другом компьютере программа покажет экран активации. Ручная копия файла активации
+не поможет — хэш привязан к текущему компьютеру.
+
 ## Сборка
 
 Сборка происходит в **GitHub Actions** (`.github/workflows/build.yml`) при каждом
 `git push` в ветку проекта и при ручном запуске workflow. Каждый успешный запуск:
 
 1. ставит номер сборки = номер запуска (`Math.max(1, GITHUB_RUN_NUMBER)`);
-2. собирает установочный `Setup-exe` (Electron + electron-builder, NSIS);
-3. загружает exe как artifact `DocAnalyst-Build-<n>`;
-4. публикует релиз `v1.0.<n>` с подписью «Сборка №<n> — v1.0.<n>».
+2. записывает секрет лицензии в `assets/license.json` (из секрета `LICENSE_SECRET`);
+3. собирает установочный `Setup-exe` (Electron + electron-builder, NSIS);
+4. загружает exe как artifact `DocAnalyst-Build-<n>`;
+5. публикует релиз `v1.0.<n>` с подписью «Сборка №<n> — v1.0.<n>».
 
 Для проверки сборки локально (без Docker):
 
@@ -74,7 +109,13 @@ src/styles.css           Стили + print-правила
 src/engine/parser.js     Извлечение пунктов из текста (контрагент, сумма, сроки, ...)
 src/engine/analyzer.js   Анализ папки: реестр, поиск допсоглашений по контрагенту
 src/engine/compare.js    Сравнение двух документов (поля + diff)
+src/engine/totp.js       TOTP (RFC 6238) для Google Authenticator
+src/engine/cache.js      Инкрементальный кэш анализа по размеру/времени изменения файлов
+src/license.html         Экран активации лицензии (Google Authenticator)
+src/license.js           Логика экрана активации
 scripts/set-build-number.js  Присваивает номер сборке из номера запуска GitHub Actions
+scripts/generate-license.js  Генерация секрета Google Authenticator + otpauth-ссылка
+scripts/write-license-secret.js  CI-шаг: записывает секрет лицензии в assets/license.json
 tests/                   Тесты (node --test)
 .github/workflows/build.yml  Сборка в GitHub Actions
 ```

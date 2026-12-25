@@ -36,6 +36,7 @@
       "preload.js",
       "src/**/*",
       "assets/**/*",
+      "!assets/license-secret.json",
       "build-info.json",
       "package.json"
     ],

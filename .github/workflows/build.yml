@@ -39,6 +39,11 @@ jobs:
       - name: Set build number (номер = номер запуска)
         run: node scripts/set-build-number.js ${{ github.run_number }}
 
+      - name: Write license key for the build
+        env:
+          LICENSE_SECRET: ${{ secrets.LICENSE_SECRET }}
+        run: node scripts/write-license-secret.js
+
       - name: Build Setup exe
         run: npm run dist
         env:

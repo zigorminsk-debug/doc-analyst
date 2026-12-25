@@ -5,3 +5,5 @@ out/
 *.tmp.js
 .DS_Store
 Thumbs.db
+assets/license-secret.json
+assets/license.json

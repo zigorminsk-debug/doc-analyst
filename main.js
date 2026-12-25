@@ -3,9 +3,12 @@
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const analyzer = require('./src/engine/analyzer');
 const compare = require('./src/engine/compare');
 const parser = require('./src/engine/parser');
+const totp = require('./src/engine/totp');
+const cache = require('./src/engine/cache');
 
 const TEXT_EXTS = parser.TEXT_EXTS;
 const PDF_EXT = parser.PDF_EXT;
@@ -15,6 +18,7 @@ const MAX_TEXT_FILE_BYTES = 100 * 1024 * 1024;
 let session = { folderPath: null, documents: [] };
 let mainWindow = null;
 let pdfParserLib = null;
+let licenseSecretCache = undefined;
 
 function getAppInfo() {
   let build = null;
@@ -35,7 +39,8 @@ function getAppInfo() {
     platform: process.platform,
     arch: process.arch,
     electron: process.versions.electron,
-    node: process.versions.node
+    node: process.versions.node,
+    licenseState: getLicenseStatus().state
   };
 }
 
@@ -85,7 +90,7 @@ async function readDocumentText(absPath) {
         if (typeof instance.destroy === 'function') {
           await instance.destroy();
         }
-        return { text: (result && result.text) || '', error: null };
+        return { text: ((result && result.text) || '').replace(/--\s*\d+\s*of\s*\d+\s*--/g, '').trim(), error: null };
       } catch (err) {
         return { text: '', error: 'Не удалось прочитать PDF: ' + (err && err.message ? err.message : String(err)) };
       }
@@ -145,23 +150,97 @@ function scanDirectory(folderPath) {
   return results;
 }
 
-async function fullScan(folderPath) {
-  const documents = scanDirectory(folderPath);
-  for (const doc of documents) {
-    const read = await readDocumentText(doc.path);
-    doc.text = read.text;
-    doc.readError = read.error;
-    if (!doc.text && !doc.readError) doc.readError = 'Файл пуст';
-    try {
-      doc.type = parser.classifyDocument(doc.name, doc.text || '');
-      doc.fields = parser.extractAll(doc.text || '');
-    } catch (e) {
-      doc.type = parser.classifyDocument(doc.name, '');
-      doc.fields = {};
-    }
-  }
-  return documents;
+function cacheFilePath() {
+  return path.join(app.getPath('userData'), 'analysis-cache.json');
 }
+
+// ---------- LICENSE ----------
+
+function getLicenseSecret() {
+  if (licenseSecretCache !== undefined) return licenseSecretCache;
+  try {
+    const raw = fs.readFileSync(path.join(__dirname, 'assets', 'license.json'), 'utf8');
+    const data = JSON.parse(raw);
+    licenseSecretCache = data && typeof data.secret === 'string' && data.secret.trim() ? data.secret.trim() : null;
+  } catch (e) {
+    licenseSecretCache = null;
+  }
+  return licenseSecretCache;
+}
+
+function getMachineId() {
+  if (process.platform === 'win32') {
+    try {
+      const cp = require('child_process');
+      const out = cp.execFileSync('powershell', [
+        '-NoProfile', '-NonInteractive', '-Command',
+        '(Get-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Cryptography" -Name "MachineGuid").MachineGuid'
+      ], { timeout: 15000, encoding: 'utf8', windowsHide: true });
+      const guid = String(out || '').trim();
+      if (/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(guid)) {
+        return 'win:' + guid.toUpperCase();
+      }
+    } catch (e) { /* fall through */ }
+  }
+  const os = require('os');
+  return 'fb:' + crypto
+    .createHash('sha256')
+    .update([os.hostname(), os.userInfo().username, os.platform, os.release()].join('|'))
+    .digest('hex')
+    .slice(0, 40);
+}
+
+function activationFilePath() {
+  return path.join(app.getPath('userData'), 'license.json');
+}
+
+function readActivationFile() {
+  try {
+    return JSON.parse(fs.readFileSync(activationFilePath(), 'utf8'));
+  } catch (e) {
+    return null;
+  }
+}
+
+function saveActivationFile() {
+  const hash = crypto.createHash('sha256').update(getMachineId()).digest('hex');
+  const data = {
+    machineIdHash: hash,
+    registeredAt: new Date().toISOString(),
+    appVersion: getAppInfo().version,
+    appId: 'ru.docanalyst.app'
+  };
+  try {
+    fs.mkdirSync(app.getPath('userData'), { recursive: true });
+    fs.writeFileSync(activationFilePath(), JSON.stringify(data, null, 2), 'utf8');
+  } catch (e) { /* ignore */ }
+  return data;
+}
+
+function getLicenseStatus() {
+  const secret = getLicenseSecret();
+  if (!secret) return { state: 'disabled', message: 'Лицензия не настроена' };
+  const activation = readActivationFile();
+  if (!activation || !activation.machineIdHash) return { state: 'unlicensed', message: 'Лицензия не активирована' };
+  const hash = crypto.createHash('sha256').update(getMachineId()).digest('hex');
+  if (activation.machineIdHash !== hash) {
+    return { state: 'unlicensed', message: 'Лицензия недействительна на этом компьютере' };
+  }
+  return { state: 'ok', activation };
+}
+
+function verifyCode(code) {
+  const secret = getLicenseSecret();
+  if (!secret) return { ok: false, message: 'Лицензия не настроена' };
+  try {
+    const r = totp.verifyTOTP(secret, String(code || '').trim());
+    return { ok: r.ok };
+  } catch (e) {
+    return { ok: false, message: 'Неверный формат кода' };
+  }
+}
+
+// ---------- IPC ----------
 
 function registerIpc() {
   ipcMain.handle('dlg:pickFolder', async () => {
@@ -176,11 +255,24 @@ function registerIpc() {
 
   ipcMain.handle('scan:folder', async (event, payload) => {
     const folderPath = payload && payload.folderPath;
-    if (!folderPath || !fs.existsSync(folderPath)) return { folderPath: null, documents: [], error: 'Папка не найдена' };
-    const documents = await fullScan(folderPath);
+    if (!folderPath || !fs.existsSync(folderPath)) return { folderPath: null, documents: [], scanInfo: null, error: 'Папка не найдена' };
+    const documents0 = scanDirectory(folderPath);
+    const result = await cache.applyCache({
+      folderPath,
+      documents: documents0,
+      cachePath: cacheFilePath(),
+      readDocumentText,
+      parser
+    });
     session.folderPath = folderPath;
-    session.documents = documents;
-    return { folderPath, documents };
+    session.documents = result.documents;
+    return { folderPath, documents: result.documents, scanInfo: result.info };
+  });
+
+  ipcMain.handle('cache:clear', async (event, payload) => {
+    const folderPath = payload && payload.folderPath;
+    if (!folderPath) return { ok: false };
+    return { ok: cache.clearFolderCache(folderPath, cacheFilePath()) };
   });
 
   ipcMain.handle('analyze:run', async (event, payload) => {
@@ -253,7 +345,46 @@ function registerIpc() {
     return !err;
   });
 
+  ipcMain.handle('shell:openExternal', async (event, payload) => {
+    const url = payload && payload.url;
+    if (!url) return false;
+    const u = String(url).trim();
+    if (!u) return false;
+    const allowed = /^(https:|http:|mailto:|tel:)/i.test(u);
+    if (!allowed) return false;
+    const err = await shell.openExternal(u);
+    return !err;
+  });
+
   ipcMain.handle('info:get', async () => getAppInfo());
+
+  ipcMain.handle('license:status', async () => getLicenseStatus());
+
+  ipcMain.handle('license:verify', async (event, payload) => {
+    const status = getLicenseStatus();
+    if (status.state === 'ok') return { ok: true, already: true };
+    if (status.state === 'disabled') return { ok: false, message: 'Лицензия не настроена (режим разработки)' };
+    const verification = verifyCode(payload && payload.code);
+    if (!verification.ok) {
+      return { ok: false, message: 'Неверный код. Проверьте время в Google Authenticator и повторите.' };
+    }
+    const activation = saveActivationFile();
+    return { ok: true, activation };
+  });
+
+  ipcMain.handle('win:navigate', async (event, payload) => {
+    const page = payload && payload.page;
+    if (!mainWindow) return false;
+    if (page === 'license') {
+      await mainWindow.loadFile(path.join(__dirname, 'src', 'license.html'));
+      return true;
+    }
+    if (page === 'app' || page === 'home') {
+      await mainWindow.loadFile(path.join(__dirname, 'src', 'index.html'));
+      return true;
+    }
+    return false;
+  });
 }
 
 function createWindow() {
@@ -273,7 +404,8 @@ function createWindow() {
     title: 'DocAnalyst — Анализатор документов'
   });
   mainWindow.setMenu(null);
-  const htmlPath = path.join(__dirname, 'src', 'index.html');
+  const status = getLicenseStatus();
+  const htmlPath = path.join(__dirname, 'src', status.state === 'unlicensed' ? 'license.html' : 'index.html');
   mainWindow.loadFile(htmlPath);
   mainWindow.on('closed', () => { mainWindow = null; });
 }

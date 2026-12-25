@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>DocAnalyst — Активация лицензии</title>
+  <link rel="icon" type="image/png" href="../assets/icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="license-body">
+  <main class="license-card">
+    <img src="../assets/icon.png" alt="" class="license-icon">
+    <h1 id="license-title">Активация лицензии</h1>
+    <p id="license-lead">Введите 6-значный код из <strong>Google Authenticator</strong> приложения, выданный для этого компьютера.</p>
+    <form id="license-form" autocomplete="off" novalidate>
+      <input
+        type="text"
+        id="license-code"
+        name="license-code"
+        inputmode="numeric"
+        autocomplete="off"
+        pattern="[0-9]{6}"
+        maxlength="6"
+        placeholder="••••••"
+        aria-label="Код Google Authenticator"
+        required>
+      <p id="license-error" class="license-error" role="alert" aria-live="polite"></p>
+      <button id="license-submit" type="submit" class="btn btn-primary" disabled>Проверить</button>
+    </form>
+    <p id="license-status" class="license-status" aria-live="polite"></p>
+    <p class="license-note">
+      Код хранится в приложении Google Authenticator под названием «DocAnalyst».<br>
+      Активация привязана к этому компьютеру и не передаётся по копии.
+    </p>
+    <p class="license-foot">
+      <a href="mailto:info@csl.by">info@csl.by</a> ·
+      <a href="https://csl.by">csl.by</a>
+    </p>
+  </main>
+  <script src="license.js"></script>
+</body>
+</html>
