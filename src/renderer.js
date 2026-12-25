@@ -338,6 +338,13 @@
     if (detailEl) detailEl.textContent = detail || '';
   }
 
+  let notifyTimer = null;
+  function notify(message) {
+    setStatus({ stage: 'idle', text: message, percent: null, detail: '' });
+    if (notifyTimer) clearTimeout(notifyTimer);
+    notifyTimer = setTimeout(() => setIdleStatus(), 4500);
+  }
+
   function setIdleStatus() {
     setStatus({ stage: 'idle', text: 'Готов', percent: null, detail: '' });
   }
@@ -664,6 +671,8 @@
       if (state.folderPath) await window.api.openFolder(state.folderPath);
     });
     $('btn-registry').addEventListener('click', () => toggleRegistry());
+    $('btn-export-pdf').addEventListener('click', exportJournalPdf);
+    $('btn-registry-export').addEventListener('click', exportRegistryPdf);
     const checkBtn = $('btn-check-updates');
     if (checkBtn) {
       checkBtn.addEventListener('click', async () => {
@@ -1070,6 +1079,90 @@
         </div>
       `;
     }).join('');
+  }
+
+  // ---------- PDF export ----------
+  function sanitizeFilename(s, fallback) {
+    const t = String(s || '').trim().replace(/[\/\\?*:<>|"'\n\r]+/g, '-').replace(/\s+/g, ' ').replace(/^-+|-+$/g, '');
+    return t || fallback || 'export';
+  }
+
+  async function exportJournalPdf() {
+    const journalView = $('journal-view');
+    if (!journalView || !state.analysis || !journalView.innerHTML.trim()) {
+      notify('Журнал ещё не заполнен — сначала проведите анализ');
+      return;
+    }
+    const btn = $('btn-export-pdf');
+    const orig = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Экспортируем…'; }
+    try {
+      const html = journalView.innerHTML;
+      const analysis = state.analysis;
+      const folder = analysis && analysis.folderPath ? String(analysis.folderPath).split(/[\/]/).pop() : 'Журнал анализа';
+      const suggestedName = sanitizeFilename(`Журнал анализа - ${folder}`, 'Журнал анализа') + '.pdf';
+      const result = await window.api.exportPdf({ html, title: 'Журнал анализа', suggestedName });
+      if (result && result.ok) {
+        notify('PDF сохранён: ' + result.path);
+      } else if (result && result.error) {
+        notify(result.error);
+      }
+    } catch (e) {
+      notify('Экспорт PDF не выполнен: ' + (e && e.message ? e.message : String(e)));
+    } finally {
+      if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+    }
+  }
+
+  async function exportRegistryPdf() {
+    const rows = registrySortedRows();
+    if (!rows.length) {
+      notify('Нет документов для экспорта');
+      return;
+    }
+    const btn = $('btn-registry-export');
+    const orig = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Экспортируем…'; }
+    try {
+      const cols = registryCols();
+      const counts = registryValidityCounts();
+      const gen = new Date().toLocaleString('ru-RU');
+      const headerCols = cols.filter(c => c !== 'name' && c !== 'type');
+      const rowsHtml = rows.map(d => {
+        const st = validityStatusOf(d);
+        const stMeta = VALIDITY_STATUS[st.id] || VALIDITY_STATUS.none;
+        const cells = cols.map(c => {
+          if (c === 'name') return `<td class="clamp"><b>${esc(d.name)}</b>${d.type ? ` <span class="muted tiny">· ${esc(d.type)}</span>` : ''}</td>`;
+          if (c === 'type') return `<td>${esc(d.type || '')}</td>`;
+          if (c === 'validity_status') {
+            return `<td class="exp-status ${esc(stMeta.cls)}">${esc(stMeta.label)}${st.end ? `<br><span class="muted tiny">${esc(st.end)}</span>` : ''}</td>`;
+          }
+          const v = REGISTRY_COLS[c] ? REGISTRY_COLS[c].get(d) : '';
+          return `<td class="clamp">${v ? esc(v) : '<span class="muted">—</span>'}</td>`;
+        }).join('');
+        return `<tr>${cells}</tr>`;
+      }).join('');
+      const html = `
+        <h1 class="export-registry-title">Реестр документов</h1>
+        <p class="export-registry-sub"><b>${esc(state.folderPath || '—')}</b><br>${rows.length} ${plural(rows.length, 'документ', 'документа', 'документов')} · Активных: ${counts.active} · Истекают: ${counts.expiring} · Истекли: ${counts.expired} · Без срока: ${counts.none}</p>
+        <table class="export-registry-table">
+          <thead><tr><th>Документ</th>${headerCols.map(c => `<th>${esc(REGISTRY_COLS[c].title)}</th>`).join('')}</tr></thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+        <p class="export-foot">Сформирован: ${esc(gen)}</p>`;
+      const folder = state.folderPath ? String(state.folderPath).split(/[\/]/).pop() : 'Реестр';
+      const suggestedName = sanitizeFilename(`Реестр - ${folder}`, 'Реестр') + '.pdf';
+      const result = await window.api.exportPdf({ html, title: 'Реестр документов', suggestedName });
+      if (result && result.ok) {
+        notify('PDF сохранён: ' + result.path);
+      } else if (result && result.error) {
+        notify(result.error);
+      }
+    } catch (e) {
+      notify('Экспорт PDF не выполнен: ' + (e && e.message ? e.message : String(e)));
+    } finally {
+      if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+    }
   }
 
   // ---------- journal ----------

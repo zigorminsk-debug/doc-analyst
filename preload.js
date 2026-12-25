@@ -22,6 +22,7 @@ const api = {
   updateCheck: () => ipcRenderer.invoke('update:check'),
   updateDownload: () => ipcRenderer.invoke('update:download'),
   updateInstall: () => ipcRenderer.invoke('update:install'),
+  exportPdf: (payload) => ipcRenderer.invoke('pdf:export', payload),
   onUpdateEvent: (callback) => ipcRenderer.on('update:event', (_event, payload) => {
     if (typeof callback === 'function') callback(payload);
   })

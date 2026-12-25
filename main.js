@@ -1,6 +1,7 @@
 'use strict';
 
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { pathToFileURL } = require('url');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -431,6 +432,57 @@ function registerIpc() {
     }
     const activation = saveActivationFile();
     return { ok: true, activation };
+  });
+
+  // ---- PDF export: hidden window -> printToPDF -> file save ----
+  ipcMain.handle('pdf:export', async (event, payload) => {
+    try {
+      const html = payload && payload.html;
+      if (!html) return { ok: false, cancelled: true };
+      const title = payload && payload.title;
+      const suggestedName = (payload && payload.suggestedName) || 'export.pdf';
+      const save = await dialog.showSaveDialog(mainWindow, {
+        title: title || 'Экспорт в PDF',
+        defaultPath: suggestedName,
+        filters: [{ name: 'PDF-документ', extensions: ['pdf'] }]
+      });
+      if (save.canceled || !save.filePath) return { ok: false, cancelled: true };
+
+      // inline app styles so the export looks the same as the screen
+      let styles = '';
+      try { styles = fs.readFileSync(path.join(__dirname, 'src', 'styles.css'), 'utf8'); } catch (e) { /* ignore */ }
+      // absolute URL for asset images (temp dir has no ../assets)
+      let body = String(html);
+      const iconAbs = pathToFileURL(path.join(__dirname, 'assets', 'icon.png')).href;
+      body = body.replace(/src="\.\.\/assets\/icon\.png"/g, `src="${iconAbs}"`);
+      // sanitize: strip the whole app chrome so only the document renders
+      const exportHtml = `<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>${String(title || 'Журнал анализа').replace(/</g, '&lt;')}</title>
+<style>${styles}</style>
+</head><body><main class="export-doc">${body}</main></body></html>`;
+
+      const tmpHtml = path.join(app.getPath('temp'), 'journal-export-' + process.pid + '.html');
+      fs.writeFileSync(tmpHtml, exportHtml, 'utf8');
+      let win = null;
+      try {
+        win = new BrowserWindow({
+          show: false,
+          width: 1000,
+          height: 1400,
+          webPreferences: { backgroundThrottling: false }
+        });
+        await win.loadFile(tmpHtml);
+        const pdfBuffer = await win.webContents.printToPDF({ printBackground: false });
+        if (!pdfBuffer || !pdfBuffer.length) throw new Error('empty PDF');
+        fs.writeFileSync(save.filePath, pdfBuffer);
+        return { ok: true, path: save.filePath };
+      } finally {
+        try { if (win && !win.isDestroyed()) win.destroy(); } catch (e) { /* ignore */ }
+        try { fs.unlinkSync(tmpHtml); } catch (e) { /* ignore */ }
+      }
+    } catch (err) {
+      return { ok: false, error: 'Не удалось создать PDF: ' + (err && err.message ? err.message : String(err)) };
+    }
   });
 
   ipcMain.handle('update:check', async () => {

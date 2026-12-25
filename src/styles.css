@@ -916,3 +916,20 @@ select, input { font: inherit; }
 .status-chip.status-expiring { background: rgba(245, 158, 11, .13); color: #92400e; border: 1px solid rgba(245, 158, 11, .4); }
 .status-chip.status-active { background: rgba(16, 185, 129, .12); color: #065f46; border: 1px solid rgba(16, 185, 129, .35); }
 .status-chip.status-none { background: rgba(148, 163, 184, .12); color: #475569; border: 1px solid rgba(148, 163, 184, .3); }
+
+/* ===== PDF export ===== */
+main.export-doc { background: #fff; color: #111827; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; padding: 24px 30px; max-width: 900px; margin: 0 auto; }
+.export-registry-title { font-size: 26px; font-weight: 800; color: #0f172a; margin: 0 0 6px; letter-spacing: -.4px; }
+.export-registry-sub { font-size: 13px; color: #475569; margin: 0 0 16px; border-bottom: 2px solid #0f172a; padding-bottom: 10px; }
+.export-registry-sub b { color: #0f172a; }
+.export-registry-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+.export-registry-table th { text-align: left; background: #0f172a; color: #fff; padding: 6px 8px; font-size: 10.5px; letter-spacing: .4px; text-transform: uppercase; }
+.export-registry-table td { padding: 5px 8px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+.export-registry-table tr:nth-child(even) td { background: #f8fafc; }
+.export-registry-table td.num { white-space: nowrap; }
+.export-registry-table .exp-status { font-weight: 700; }
+.export-registry-table .exp-status.active { color: #065f46; }
+.export-registry-table .exp-status.expiring { color: #92400e; }
+.export-registry-table .exp-status.expired { color: #b91c1c; }
+.export-registry-table td.clamp { max-width: 220px; word-wrap: break-word; }
+.export-foot { font-size: 10.5px; color: #94a3b8; margin-top: 18px; border-top: 1px solid #e2e8f0; padding-top: 8px; }
