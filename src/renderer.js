@@ -28,7 +28,9 @@
     journal: { sources: true, addenda: true, compare: true },
     search: '',
     registryOpen: false,
-    registrySort: { col: 'name', dir: 1 }
+    registrySort: { col: 'name', dir: 1 },
+    previewOpen: false,
+    previewDocPath: null
   };
 
   const ICON_FILE = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>';
@@ -199,7 +201,10 @@
           const typeCell = `<td class="col-type">${badgeHtml(d.type)}</td>`;
           const cells = cols.slice(2).map(c => {
             const v = (d.fields && c !== 'name' && c !== 'type') ? (REGISTRY_COLS[c] ? REGISTRY_COLS[c].get(d) : '') : '';
-            return `<td class="col-${c} registry-cell-trunc">${v ? esc(v) : '<span class="registry-muted">—</span>'}</td>`;
+            const isCounterparty = c === 'counterparty';
+            const attr = isCounterparty ? ' data-cell="counterparty"' : '';
+            const cls = `col-${c} registry-cell-trunc${isCounterparty ? ' counterparty-cell' : ''}`;
+            return `<td class="${cls}"${attr} title="${esc(REGISTRY_COLS[c].title)}">${v ? (isCounterparty ? '<span class="counterparty-name">' + esc(v) + '</span>' : esc(v)) : '<span class="registry-muted">—</span>'}</td>`;
           }).join('');
           return `<tr data-path="${esc(d.path)}" class="${isPrimary ? 'row-primary' : ''}" title="${esc(d.relPath)}">${nameCell}${typeCell}${cells}</tr>`;
         }).join('');
@@ -291,6 +296,109 @@
     }
   }
 
+  // ---------- right-side preview ----------
+  function closePreview() {
+    state.previewOpen = false;
+    state.previewDocPath = null;
+    const backdrop = $('preview-backdrop');
+    if (backdrop) backdrop.hidden = true;
+  }
+
+  function openPreview(doc) {
+    if (!doc) return;
+    state.previewDocPath = doc.path;
+    state.previewOpen = true;
+    renderPreview();
+  }
+
+  function relatedDocsForCounterparty(counterparty) {
+    const q = String(counterparty || '').trim();
+    if (!q) return [];
+    return state.documents
+      .filter(d => String((d.fields && d.fields.counterparty) || '').trim() === q)
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+  }
+
+  function renderPreview() {
+    const backdrop = $('preview-backdrop');
+    if (!backdrop) return;
+    const doc = state.documents.find(d => d.path === state.previewDocPath);
+    if (!doc) { closePreview(); return; }
+    backdrop.hidden = false;
+
+    const fields = doc.fields || {};
+    const counterparty = String(fields.counterparty || '').trim();
+    const related = relatedDocsForCounterparty(counterparty);
+
+    $('preview-title').textContent = counterparty || doc.name;
+    $('preview-sub').textContent = counterparty
+      ? `Документы контрагента «${counterparty}» · ${related.length}`
+      : 'Просмотр документа';
+
+    const fieldRows = POINTS_META
+      .filter(p => fields[p.id] && String(fields[p.id]).trim())
+      .map(p => `
+        <div class="preview-field">
+          <span class="preview-field-label">${esc(p.title)}</span>
+          <span class="preview-field-value">${esc(fields[p.id])}</span>
+        </div>
+      `).join('');
+
+    const text = doc.text && String(doc.text).trim()
+      ? (String(doc.text).trim().length > 500 ? String(doc.text).trim().slice(0, 500) + '…' : String(doc.text).trim())
+      : '';
+    const textHtml = doc.readError
+      ? `<div class="modal-error">${esc(doc.readError)}</div>`
+      : (text ? `<pre class="preview-text">${esc(text)}</pre>` : '');
+
+    const relatedHtml = related.length
+      ? `
+        <div class="preview-related">
+          <div class="preview-related-head">Документы с контрагентом (${related.length})</div>
+          <div class="preview-related-list">
+            ${related.map(d => `
+              <div class="preview-related-item" data-path="${esc(d.path)}" title="Открыть документ">
+                <span class="preview-related-item-name">${esc(d.name)}</span>
+                <span class="preview-related-meta">${esc(d.fields && d.fields.number ? '№ ' + d.fields.number : (d.fields && d.fields.date ? d.fields.date : ''))}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `
+      : (counterparty ? `
+        <div class="preview-related">
+          <div class="preview-related-empty">Других документов с таким контрагентом не найдено</div>
+        </div>
+      ` : '');
+
+    $('preview-body').innerHTML = `
+      <div class="preview-doc-card">
+        <div class="preview-doc-badges">${badgeHtml(doc.type)}</div>
+        <div class="preview-doc-name">${esc(doc.name)}</div>
+        <div class="preview-doc-meta">${esc(doc.relPath || doc.name)} · ${esc(fmtMtime(doc.mtime))}</div>
+        <div class="preview-fields">${fieldRows || '<div class="muted tiny">Поля не найдены в тексте документа.</div>'}</div>
+        <button id="preview-open" class="btn btn-primary preview-open-btn">Открыть документ целиком</button>
+      </div>
+      ${textHtml ? `<div class="preview-related"><div class="preview-related-head">Текст документа (фрагмент)</div>${textHtml}</div>` : ''}
+      ${relatedHtml}
+    `;
+    const openBtn = $('preview-open');
+    if (openBtn) {
+      openBtn.addEventListener('click', () => {
+        const path = state.previewDocPath;
+        if (path) openDocModal(path);
+      });
+    }
+    const relatedList = $('preview-body');
+    relatedList.querySelectorAll('.preview-related-item').forEach(item => {
+      item.addEventListener('click', () => {
+        const path = item.dataset.path;
+        if (path) openDocModal(path);
+      });
+    });
+  }
+
   // ---------- init ----------
   async function init() {
     bindEvents();
@@ -362,6 +470,8 @@
     });
     $('btn-registry').addEventListener('click', () => toggleRegistry());
     $('registry-close').addEventListener('click', () => toggleRegistry(false));
+    $('preview-close').addEventListener('click', () => closePreview());
+    $('preview-backdrop').addEventListener('click', (e) => { if (e.target === $('preview-backdrop')) closePreview(); });
     $('registry-backdrop').addEventListener('click', (e) => { if (e.target === $('registry-backdrop')) toggleRegistry(false); });
     $('registry-head').addEventListener('click', (e) => {
       const btn = e.target.closest('.registry-sort-btn');
@@ -369,7 +479,14 @@
     });
     $('registry-rows').addEventListener('click', (e) => {
       const tr = e.target.closest('tr[data-path]');
-      if (tr) openDocModal(tr.dataset.path);
+      if (!tr) return;
+      const cell = e.target.closest('[data-cell="counterparty"]');
+      if (cell) {
+        const doc = state.documents.find(d => d.path === tr.dataset.path);
+        if (doc) openPreview(doc);
+        return;
+      }
+      openDocModal(tr.dataset.path);
     });
     $('btn-clear-cache').addEventListener('click', async () => {
       if (!state.folderPath) return;
@@ -402,7 +519,8 @@
     });
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
-      if (state.registryOpen) toggleRegistry(false);
+      if (state.previewOpen) closePreview();
+      else if (state.registryOpen) toggleRegistry(false);
       else closeModal();
     });
 
@@ -420,6 +538,7 @@
   }
 
   async function loadFolder(folderPath) {
+    closePreview();
     state.folderPath = folderPath;
     state.analysis = null;
     state.compare = { enabled: state.compare.enabled, aPath: null, bPath: null, result: null };
@@ -1026,6 +1145,7 @@
 
   // ---------- modal ----------
   async function openDocModal(path) {
+    if (state.previewOpen) closePreview();
     const backdrop = $('modal-backdrop');
     state.openedPath = path;
     backdrop.hidden = false;
