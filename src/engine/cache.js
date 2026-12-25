@@ -16,7 +16,42 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
+
+const FIELD_LABELS = {
+  supplier: 'Поставщик',
+  buyer: 'Покупатель',
+  number: 'Номер договора',
+  date: 'Дата договора',
+  subject: 'Предмет',
+  validity: 'Срок действия',
+  start_date: 'Начало срока',
+  end_date: 'Окончание срока',
+  amount: 'Сумма',
+  payment: 'Условия оплаты',
+  penalties: 'Штрафы'
+};
+
+function diffFields(oldFields, newFields) {
+  const changes = [];
+  const keys = Object.keys(newFields || {});
+  for (const k of keys) {
+    if (k === 'counterparty') continue;
+    const o = oldFields ? oldFields[k] : null;
+    const n = newFields ? newFields[k] : null;
+    if ((o || '').trim() === (n || '').trim()) continue;
+    changes.push({ field: k, title: FIELD_LABELS[k] || k, from: o || null, to: n || null });
+  }
+  if (oldFields) {
+    for (const k of Object.keys(oldFields)) {
+      if (k === 'counterparty') continue;
+      if (newFields && Object.prototype.hasOwnProperty.call(newFields, k)) continue;
+      const o = oldFields[k];
+      if ((o || '').trim()) changes.push({ field: k, title: FIELD_LABELS[k] || k, from: o || null, to: null });
+    }
+  }
+  return changes;
+}
 const MAX_CACHE_FILE_BYTES = 100 * 1024 * 1024;
 
 function normalizeFolderPath(folderPath) {
@@ -137,6 +172,7 @@ async function applyCache({ folderPath, documents, cachePath, readDocumentText, 
       entry.fields = {};
       if (!entry.readError && !readResult.text) entry.readError = 'Файл пуст';
     }
+    entry.changes = (!isNew && rec && rec.fields) ? diffFields(rec.fields, entry.fields || {}) : [];
     finalFiles[doc.relPath] = entry;
     result.documents.push({
       ...doc,
@@ -144,7 +180,8 @@ async function applyCache({ folderPath, documents, cachePath, readDocumentText, 
       readError: entry.readError,
       type: entry.type,
       fields: entry.fields,
-      _status: isNew ? 'new' : 'changed'
+      _status: isNew ? 'new' : 'changed',
+      changes: entry.changes
     });
     if (isNew) newCount++;
     else changedCount++;
@@ -199,6 +236,8 @@ module.exports = {
   loadCache,
   saveCache,
   applyCache,
+  diffFields,
+  FIELD_LABELS,
   hashFile,
   clearFolderCache(folderPath, cachePath) {
     try {

@@ -793,6 +793,7 @@
       $('topbar-sub').textContent = 'Папка пуста';
       { const b = $('folder-summary'); if (b) b.hidden = true; }
       { const c = $('completeness-line'); if (c) c.textContent = ''; }
+      { const ch = $('changes-section'); if (ch) ch.hidden = true; }
       $('docs-list').innerHTML = '';
       $('btn-open-folder').disabled = true;
       $('btn-clear-cache').disabled = true;
@@ -908,6 +909,7 @@
     renderDocsCount();
     renderFolderSummary();
     renderCompleteness();
+    renderChanges();
   }
 
   function renderTopbar() {
@@ -1110,6 +1112,24 @@
       if (fields.buyer) buyers.add(fields.buyer);
     }
     return { total: docs.length, contracts, addenda, status, totalAmount, amountCount, supplierCount: suppliers.size, buyerCount: buyers.size };
+  }
+
+  function renderChanges() {
+    const box = $('changes-section');
+    const log = $('changes-log');
+    if (!box || !log) return;
+    const entries = [];
+    for (const d of state.documents || []) {
+      if (!d.changes || !d.changes.length) continue;
+      for (const ch of d.changes) entries.push({ docName: d.name, ch });
+    }
+    if (!entries.length) { box.hidden = true; log.innerHTML = ''; return; }
+    box.hidden = false;
+    log.innerHTML = entries.map(({ docName, ch }) => {
+      const from = ch.from ? `<span class="ch-from">${esc(ch.from)}</span>` : '<span class="muted tiny">—</span>';
+      const to = ch.to ? `<span class="ch-to">${esc(ch.to)}</span>` : '<span class="muted tiny">—</span>';
+      return `<li class="ch-entry"><span class="ch-doc" title="${esc(docName)}">${esc(docName)}</span><span class="ch-field">${esc(ch.title)}:</span>${from} → ${to}</li>`;
+    }).join('');
   }
 
   function renderFolderSummary() {
