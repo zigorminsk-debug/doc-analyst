@@ -513,6 +513,7 @@ select, input { font: inherit; }
 .about-line a { color: #93c5fd; text-decoration: none; }
 .about-line a:hover { text-decoration: underline; }
 .about-line.muted { color: var(--sidebar-muted); }
+.btn-updates { margin-top: 10px; font-size: 12px; padding: 8px 12px; align-items: center; }
 
 /* ===== Registry table modal ===== */
 .topbar-actions { display: flex; align-items: center; gap: 12px; }

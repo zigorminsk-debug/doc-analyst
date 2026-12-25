@@ -33,7 +33,8 @@
     previewOpen: false,
     previewDocPath: null,
     previewRole: null,
-    updateState: { kind: null, version: null, percent: null }
+    updateState: { kind: null, version: null, percent: null },
+    toastTimer: null
   };
 
   const ICON_FILE = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>';
@@ -448,6 +449,21 @@
       actions.innerHTML = `<button id="update-later" class="btn btn-ghost">Закрыть</button>`;
       toast.hidden = false;
       toast.style.display = '';
+    } else if (payload.kind === 'checking' && payload.manual) {
+      title.textContent = 'Проверка обновлений…';
+      msg.textContent = 'Ищем новую версию программы…';
+      actions.innerHTML = '';
+      toast.hidden = false;
+      toast.style.display = '';
+    } else if (payload.kind === 'not-available' && payload.manual) {
+      const build = window._build || {};
+      title.textContent = 'У вас последняя версия';
+      msg.textContent = `Текущая версия: v${build.version || ''}`;
+      actions.innerHTML = `<button id="update-later" class="btn btn-ghost">Закрыть</button>`;
+      toast.hidden = false;
+      toast.style.display = '';
+      clearTimeout(state.toastTimer);
+      state.toastTimer = setTimeout(() => hideUpdateToast(), 5000);
     } else if (payload.kind === 'not-available' || payload.kind === 'checking') {
       // silent checks should not disrupt an active update flow
       const active = state.updateState.kind === 'downloading' || state.updateState.kind === 'downloaded';
@@ -484,6 +500,7 @@
     const toast = $('update-toast');
     if (toast) toast.hidden = true;
     state.updateState = { kind: null, version: null, percent: null };
+    clearTimeout(state.toastTimer);
   }
 
   function bindUpdateEvents() {
@@ -540,6 +557,12 @@
           ? (info.buildNumber > 0 ? `Сборка №${info.buildNumber} · v${info.version}` : `Дев. версия v${info.version}`)
           : '';
       }
+      const checkBtn = $('btn-check-updates');
+      if (checkBtn && info) {
+        const packaged = info.packaged === true || info.buildNumber > 0;
+        checkBtn.disabled = !packaged;
+        checkBtn.title = packaged ? 'Проверка наличия новой версии программы' : 'Проверка обновлений доступна в собранной версии';
+      }
     } catch (e) {
       const badge = $('build-badge');
       if (badge) badge.textContent = '';
@@ -566,6 +589,23 @@
       if (state.folderPath) await window.api.openFolder(state.folderPath);
     });
     $('btn-registry').addEventListener('click', () => toggleRegistry());
+    const checkBtn = $('btn-check-updates');
+    if (checkBtn) {
+      checkBtn.addEventListener('click', async () => {
+        if (checkBtn.disabled) return;
+        checkBtn.disabled = true;
+        checkBtn.textContent = 'Проверка…';
+        try {
+          if (window.api && typeof window.api.updateCheck === 'function') {
+            await window.api.updateCheck();
+          }
+        } catch (e) { /* ignore */ }
+        setTimeout(() => {
+          checkBtn.disabled = false;
+          checkBtn.textContent = 'Проверить обновления';
+        }, 6000);
+      });
+    }
     $('registry-close').addEventListener('click', () => toggleRegistry(false));
     $('preview-close').addEventListener('click', () => closePreview());
     $('preview-backdrop').addEventListener('click', (e) => { if (e.target === $('preview-backdrop')) closePreview(); });

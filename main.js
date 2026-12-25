@@ -40,7 +40,8 @@ function getAppInfo() {
     arch: process.arch,
     electron: process.versions.electron,
     node: process.versions.node,
-    licenseState: getLicenseStatus().state
+    licenseState: getLicenseStatus().state,
+    packaged: app.isPackaged === true
   };
 }
 
@@ -277,7 +278,7 @@ function initAutoUpdater() {
   au.autoInstallOnAppQuit = false;
 
   au.on('checking-for-update', () => {
-    sendUpdate({ kind: 'checking' });
+    sendUpdate({ kind: 'checking', manual: !lastCheckSilent });
   });
   au.on('update-available', (info) => {
     const version = info && info.version ? info.version : null;
@@ -285,7 +286,7 @@ function initAutoUpdater() {
   });
   au.on('update-not-available', () => {
     // silent: nothing to do, no update toast
-    sendUpdate({ kind: 'not-available' });
+    sendUpdate({ kind: 'not-available', manual: !lastCheckSilent });
   });
   au.on('download-progress', (p) => {
     const pct = p && typeof p.percent === 'number' ? Math.round(p.percent) : 0;
@@ -303,7 +304,7 @@ function initAutoUpdater() {
       // silent background check: never show a toast for errors
       return;
     }
-    sendUpdate({ kind: 'error', message });
+    sendUpdate({ kind: 'error', message, manual: true });
   });
 }
 
