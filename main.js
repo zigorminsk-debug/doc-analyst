@@ -12,12 +12,10 @@ const cache = require('./src/engine/cache');
 
 const TEXT_EXTS = parser.TEXT_EXTS;
 const PDF_EXT = parser.PDF_EXT;
-
-const MAX_TEXT_FILE_BYTES = 100 * 1024 * 1024;
+const docText = require('./src/engine/doc-text');
 
 let session = { folderPath: null, documents: [] };
 let mainWindow = null;
-let pdfParserLib = null;
 let licenseSecretCache = undefined;
 
 function getAppInfo() {
@@ -45,63 +43,8 @@ function getAppInfo() {
   };
 }
 
-function stripHtml(html) {
-  let s = String(html || '');
-  s = s.replace(/<\/(p|div|li|br|h[1-6]|table|tr|section|article|blockquote|td|th)>/gi, '\n');
-  s = s.replace(/<br\s*\/?>/gi, '\n');
-  s = s.replace(/<script[\s\S]*?<\/script>/gi, '\n').replace(/<style[\s\S]*?<\/style>/gi, '\n');
-  s = s.replace(/<[^>]+>/g, ' ');
-  s = s
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/&#(\d+);/gi, (m, code) => String.fromCharCode(parseInt(code, 10)));
-  s = s.replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n');
-  return s.trim();
-}
-
-function loadPdfParse() {
-  if (pdfParserLib !== null) return pdfParserLib;
-  try {
-    pdfParserLib = require('pdf-parse');
-  } catch (e) {
-    pdfParserLib = false;
-  }
-  return pdfParserLib;
-}
-
 async function readDocumentText(absPath) {
-  const ext = path.extname(absPath).toLowerCase();
-  try {
-    const stat = fs.statSync(absPath);
-    if (stat.size > MAX_TEXT_FILE_BYTES) {
-      return { text: '', error: 'Файл слишком большой (> 100 МБ)' };
-    }
-    if (ext === PDF_EXT) {
-      const lib = loadPdfParse();
-      if (!lib) return { text: '', error: 'Модуль pdf-parse не загружен' };
-      const { PDFParse } = lib;
-      const buf = fs.readFileSync(absPath);
-      const instance = new PDFParse({ data: buf });
-      try {
-        const result = await instance.getText();
-        if (typeof instance.destroy === 'function') {
-          await instance.destroy();
-        }
-        return { text: ((result && result.text) || '').replace(/--\s*\d+\s*of\s*\d+\s*--/g, '').trim(), error: null };
-      } catch (err) {
-        return { text: '', error: 'Не удалось прочитать PDF: ' + (err && err.message ? err.message : String(err)) };
-      }
-    }
-    const raw = fs.readFileSync(absPath, 'utf8');
-    const text = (ext === '.html' || ext === '.htm') ? stripHtml(raw) : raw;
-    return { text, error: null };
-  } catch (err) {
-    return { text: '', error: 'Не удалось прочитать файл: ' + (err && err.message ? err.message : String(err)) };
-  }
+  return docText.readDocumentText(absPath);
 }
 
 function scanDirectory(folderPath) {

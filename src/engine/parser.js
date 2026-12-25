@@ -19,8 +19,10 @@ const POINTS = [
   { id: 'penalties', title: 'Ответственность / штрафы' }
 ];
 
-const TEXT_EXTS = new Set(['.txt', '.text', '.md', '.markdown', '.csv', '.json', '.html', '.htm', '.log', '.xml']);
+const TEXT_EXTS = new Set(['.txt', '.text', '.md', '.markdown', '.csv', '.json', '.html', '.htm', '.log', '.xml', '.docx', '.xlsx']);
 const PDF_EXT = '.pdf';
+const DOCX_EXT = '.docx';
+const XLSX_EXT = '.xlsx';
 
 const MONTHS_RU = [
   'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
@@ -479,6 +481,8 @@ module.exports = {
   POINTS,
   TEXT_EXTS,
   PDF_EXT,
+  DOCX_EXT,
+  XLSX_EXT,
   extractAll,
   extractDates,
   extractDate,

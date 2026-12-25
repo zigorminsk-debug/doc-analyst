@@ -17,12 +17,15 @@
   "dependencies": {
     "diff": "^10.0.1",
     "electron-updater": "^6.8.11",
-    "pdf-parse": "^2.4.5"
+    "mammoth": "^1.13.1",
+    "pdf-parse": "^2.4.5",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
-    "jsdom": "^31.3.0"
+    "jsdom": "^31.3.0",
+    "jszip": "^3.10.1"
   },
   "build": {
     "appId": "ru.docanalyst.app",
