@@ -33,6 +33,7 @@
     previewOpen: false,
     previewDocPath: null,
     previewRole: null,
+    registryValidityFilter: 'all',
     updateState: { kind: null, version: null, percent: null },
     toastTimer: null
   };
@@ -90,7 +91,32 @@
   }
 
   // ---------- registry table ----------
+  const VALIDITY_STATUS = {
+    expired: { label: 'Истёк', cls: 'expired' },
+    expiring: { label: 'Истечёт', cls: 'expiring' },
+    active: { label: 'Активен', cls: 'active' },
+    none: { label: 'Без срока', cls: 'none' }
+  };
+
+  function validityStatusOf(d) {
+    const end = d && d.fields && d.fields.end_date;
+    if (!end) return { id: 'none', end: null };
+    const endTs = parseRuDate(end);
+    if (endTs === null) return { id: 'none', end: null };
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    if (endTs < today) return { id: 'expired', end: end };
+    const daysLeft = Math.round((endTs - today) / 86400000);
+    if (daysLeft <= 30) return { id: 'expiring', end: end };
+    return { id: 'active', end: end };
+  }
+
+  function validityStatusLabel(id) {
+    return (VALIDITY_STATUS[id] || VALIDITY_STATUS.none).label;
+  }
+
   const REGISTRY_COLS = {
+    validity_status: { title: 'Срок', kind: 'date', get: d => (d.fields && d.fields.end_date) || '' },
     name: { title: 'Документ', kind: 'text', get: d => d.name || '' },
     type: { title: 'Тип', kind: 'text', get: d => d.type || '' },
     supplier: { title: 'Поставщик', kind: 'text', get: d => (d.fields && d.fields.supplier) || '' },
@@ -120,13 +146,58 @@
 
   function registryCols() {
     const pts = POINTS_META.filter(p => state.selectedPoints.has(p.id)).map(p => p.id);
-    pts.forEach(id => { if (!REGISTRY_COLS[id]) REGISTRY_COLS[id] = { title: id, kind: 'text', get: () => '' }; });
-    return ['name', 'type', ...pts];
+    pts.forEach(id => {
+      if (!REGISTRY_COLS[id]) REGISTRY_COLS[id] = { title: id, kind: 'text', get: () => '' };
+    });
+    return ['name', 'type', 'validity_status', ...pts];
+  }
+
+  function registryValidityCounts() {
+    const counts = { all: state.documents.length, active: 0, expiring: 0, expired: 0, none: 0 };
+    for (const d of state.documents) {
+      const st = validityStatusOf(d);
+      counts[st.id] = (counts[st.id] || 0) + 1;
+    }
+    return counts;
+  }
+
+  function validityStatusCell(d) {
+    const st = validityStatusOf(d);
+    const meta = VALIDITY_STATUS[st.id] || VALIDITY_STATUS.none;
+    const title = st.end ? `${meta.label} · конец: ${st.end}` : 'Срок не извлечён';
+    return `<td class="col-validity_status" title="${esc(title)}"><span class="status-chip status-${meta.cls}">${esc(meta.label)}</span></td>`;
+  }
+
+  function renderValidityFilterChips(counts) {
+    const box = $('registry-validity-filter');
+    if (!box) return;
+    const chips = [
+      { id: 'all', label: 'Все', n: counts.all },
+      { id: 'active', label: 'Активные', n: counts.active },
+      { id: 'expiring', label: 'Истекают ≤30д', n: counts.expiring },
+      { id: 'expired', label: 'Истекли', n: counts.expired },
+      { id: 'none', label: 'Без срока', n: counts.none }
+    ];
+    const vf = state.registryValidityFilter || 'all';
+    box.innerHTML = chips.map(c => `
+      <button type="button" class="registry-chip${vf === c.id ? ' active' : ''}" data-validity-filter="${c.id}">
+        ${esc(c.label)} <span class="registry-chip-count">${c.n}</span>
+      </button>`).join('');
+    box.querySelectorAll('button[data-validity-filter]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.registryValidityFilter = btn.dataset.validityFilter;
+        renderRegistryTable();
+      });
+    });
   }
 
   function registrySortedRows() {
     const q = String(state.search || '').trim().toLowerCase();
-    const rows = state.documents.filter(d => !q || d.name.toLowerCase().includes(q) || d.relPath.toLowerCase().includes(q));
+    let rows = state.documents.filter(d => !q || d.name.toLowerCase().includes(q) || d.relPath.toLowerCase().includes(q));
+    const vf = state.registryValidityFilter || 'all';
+    if (vf !== 'all') {
+      rows = rows.filter(d => validityStatusOf(d).id === vf);
+    }
     const { col, dir } = state.registrySort;
     if (!col || !REGISTRY_COLS[col]) return rows;
     const meta = REGISTRY_COLS[col];
@@ -171,6 +242,7 @@
     const q = String(state.search || '').trim();
     const rows = registrySortedRows();
     const cols = registryCols();
+    const counts = registryValidityCounts();
     const hiddenCount = rows.length === 0 ? 0 : state.documents.length - rows.length;
 
     const meta = $('registry-meta');
@@ -183,6 +255,8 @@
 
     const searchNote = $('registry-search-note');
     if (searchNote) searchNote.textContent = hiddenCount > 0 ? `скрыто фильтром: ${hiddenCount}` : '';
+
+    renderValidityFilterChips(counts);
 
     const head = $('registry-head');
     if (head) {
@@ -204,14 +278,15 @@
               : '';
           const nameCell = `<td class="col-name"><span class="registry-name">${statusHtml}${esc(d.name)}</span></td>`;
           const typeCell = `<td class="col-type">${badgeHtml(d.type)}</td>`;
-          const cells = cols.slice(2).map(c => {
+          const cells = cols.slice(3).map(c => {
             const v = (d.fields && c !== 'name' && c !== 'type') ? (REGISTRY_COLS[c] ? REGISTRY_COLS[c].get(d) : '') : '';
             const isRole = c === 'supplier' || c === 'buyer';
             const attr = isRole ? ` data-cell="role" data-role="${c}"` : '';
             const cls = `col-${c} registry-cell-trunc${isRole ? ' counterparty-cell' : ''}`;
             return `<td class="${cls}"${attr} title="${esc(REGISTRY_COLS[c].title)}">${v ? (isRole ? '<span class="counterparty-name">' + esc(v) + '</span>' : esc(v)) : '<span class="registry-muted">—</span>'}</td>`;
           }).join('');
-          return `<tr data-path="${esc(d.path)}" class="${isPrimary ? 'row-primary' : ''}" title="${esc(d.relPath)}">${nameCell}${typeCell}${cells}</tr>`;
+          const statusCell = validityStatusCell(d);
+          return `<tr data-path="${esc(d.path)}" class="${isPrimary ? 'row-primary' : ''}" title="${esc(d.relPath)}">${nameCell}${typeCell}${statusCell}${cells}</tr>`;
         }).join('');
       }
     }
