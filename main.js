@@ -246,6 +246,99 @@ function sendStatus(payload) {
   }
 }
 
+// ---------- AUTO-UPDATE ----------
+let updater = null;
+let updateCheckScheduled = false;
+let lastCheckSilent = false;
+
+function getUpdater() {
+  if (updater !== null) return updater;
+  try {
+    const mod = require('electron-updater');
+    updater = mod && mod.autoUpdater ? mod.autoUpdater : null;
+  } catch (e) {
+    updater = null;
+  }
+  return updater;
+}
+
+function sendUpdate(payload) {
+  if (mainWindow && mainWindow.webContents && !mainWindow.webContents.isDestroyed()) {
+    try { mainWindow.webContents.send('update:event', payload); } catch (e) { /* ignore */ }
+  }
+}
+
+function initAutoUpdater() {
+  if (!app.isPackaged) return; // dev mode has no updater
+  const au = getUpdater();
+  if (!au) return;
+  au.logger = false;
+  au.autoDownload = false;
+  au.autoInstallOnAppQuit = false;
+
+  au.on('checking-for-update', () => {
+    sendUpdate({ kind: 'checking' });
+  });
+  au.on('update-available', (info) => {
+    const version = info && info.version ? info.version : null;
+    sendUpdate({ kind: 'available', version });
+  });
+  au.on('update-not-available', () => {
+    // silent: nothing to do, no update toast
+    sendUpdate({ kind: 'not-available' });
+  });
+  au.on('download-progress', (p) => {
+    const pct = p && typeof p.percent === 'number' ? Math.round(p.percent) : 0;
+    sendStatus({ stage: 'reading', message: `Загрузка обновления… ${pct}%`, current: pct, total: 100 });
+    sendUpdate({ kind: 'downloading', percent: pct });
+  });
+  au.on('update-downloaded', (info) => {
+    const version = info && info.version ? info.version : null;
+    sendStatus({ stage: 'done', message: 'Обновление загружено', current: 100, total: 100, percent: 100 });
+    sendUpdate({ kind: 'downloaded', version });
+  });
+  au.on('error', (err) => {
+    const message = err && err.message ? err.message : String(err);
+    if (lastCheckSilent) {
+      // silent background check: never show a toast for errors
+      return;
+    }
+    sendUpdate({ kind: 'error', message });
+  });
+}
+
+function checkUpdate(silent) {
+  if (!app.isPackaged) return;
+  const au = getUpdater();
+  if (!au) return;
+  lastCheckSilent = !!silent;
+  try { au.checkForUpdates().catch(() => {}); } catch (e) { /* ignore */ }
+}
+
+function downloadUpdate() {
+  if (!app.isPackaged) return false;
+  const au = getUpdater();
+  if (!au) return false;
+  try { au.downloadUpdate().catch(() => {}); } catch (e) { return false; }
+  return true;
+}
+
+function quitAndInstallUpdate() {
+  if (!app.isPackaged) return;
+  const au = getUpdater();
+  if (!au) return;
+  try { au.quitAndInstall(); } catch (e) { /* ignore */ }
+}
+
+function scheduleUpdateCheck() {
+  if (updateCheckScheduled) return;
+  updateCheckScheduled = true;
+  setTimeout(() => {
+    checkUpdate(true);
+    setInterval(() => checkUpdate(true), 60 * 60 * 1000); // hourly
+  }, 5000);
+}
+
 // ---------- IPC ----------
 
 function registerIpc() {
@@ -396,6 +489,20 @@ function registerIpc() {
     return { ok: true, activation };
   });
 
+  ipcMain.handle('update:check', async () => {
+    checkUpdate(false);
+    return { ok: true };
+  });
+
+  ipcMain.handle('update:download', async () => {
+    return { ok: downloadUpdate() };
+  });
+
+  ipcMain.handle('update:install', async () => {
+    quitAndInstallUpdate();
+    return { ok: true };
+  });
+
   ipcMain.handle('win:navigate', async (event, payload) => {
     const page = payload && payload.page;
     if (!mainWindow) return false;
@@ -446,7 +553,9 @@ if (!gotLock) {
   });
   app.whenReady().then(() => {
     registerIpc();
+    initAutoUpdater();
     createWindow();
+    scheduleUpdateCheck();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });

@@ -18,6 +18,12 @@ const api = {
   licenseVerify: (code) => ipcRenderer.invoke('license:verify', { code }),
   onProgress: (callback) => ipcRenderer.on('status:progress', (_event, payload) => {
     if (typeof callback === 'function') callback(payload);
+  }),
+  updateCheck: () => ipcRenderer.invoke('update:check'),
+  updateDownload: () => ipcRenderer.invoke('update:download'),
+  updateInstall: () => ipcRenderer.invoke('update:install'),
+  onUpdateEvent: (callback) => ipcRenderer.on('update:event', (_event, payload) => {
+    if (typeof callback === 'function') callback(payload);
   })
 };
 

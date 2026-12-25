@@ -57,7 +57,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: DocAnalyst-Build-${{ github.run_number }}
-          path: dist/*.exe
+          path: |
+            dist/*.exe
+            dist/latest.yml
           if-no-files-found: error
           compression-level: 9
 
@@ -70,6 +72,8 @@ jobs:
             Автосборка из ветки `${{ github.ref_name }}` (коммит `${{ github.sha }}`).
             * Номер сборки: ${{ github.run_number }}
             * Версия приложения: v1.0.${{ github.run_number }}
-          files: dist/*.exe
+          files: |
+            dist/*.exe
+            dist/latest.yml
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

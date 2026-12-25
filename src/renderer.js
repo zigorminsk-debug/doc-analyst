@@ -30,7 +30,8 @@
     registryOpen: false,
     registrySort: { col: 'name', dir: 1 },
     previewOpen: false,
-    previewDocPath: null
+    previewDocPath: null,
+    updateState: { kind: null, version: null, percent: null }
   };
 
   const ICON_FILE = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>';
@@ -399,6 +400,93 @@
     });
   }
 
+  // ---------- update toast ----------
+  function updateModalHtml(payload) {
+    const toast = $('update-toast');
+    const title = $('update-toast-title');
+    const msg = $('update-toast-msg');
+    const actions = $('update-toast-actions');
+    if (!toast) return;
+
+    if (payload.kind === 'available' || payload.kind === 'downloading' || payload.kind === 'downloaded' || payload.kind === 'error') {
+      state.updateState = { kind: payload.kind, version: payload.version || state.updateState.version, percent: payload.percent ?? null };
+    }
+
+    if (payload.kind === 'available') {
+      const v = payload.version || state.updateState.version;
+      title.textContent = 'Доступна новая версия';
+      msg.textContent = `Доступна версия ${v || 'новее'}. Скачать и установить сейчас?`;
+      actions.innerHTML = `<button id="update-later" class="btn btn-ghost">Позже</button><button id="update-download" class="btn btn-warn">Обновить</button>`;
+      toast.hidden = false;
+      toast.style.display = '';
+    } else if (payload.kind === 'downloading') {
+      const v = payload.version || state.updateState.version;
+      const pct = typeof payload.percent === 'number' ? Math.round(payload.percent) : null;
+      title.textContent = 'Загрузка обновления…';
+      msg.textContent = [v, pct !== null ? `${pct}%` : null].filter(Boolean).join(' · ');
+      actions.innerHTML = `<button id="update-later" class="btn btn-ghost">Скрыть</button>`;
+      toast.hidden = false;
+      toast.style.display = '';
+    } else if (payload.kind === 'downloaded') {
+      const v = payload.version || state.updateState.version;
+      title.textContent = 'Обновление загружено';
+      msg.textContent = `Версия ${v || ''} готова к установке. Перезапустить и установить?`;
+      actions.innerHTML = `<button id="update-later" class="btn btn-ghost">Позже</button><button id="update-install" class="btn btn-primary">Установить</button>`;
+      toast.hidden = false;
+      toast.style.display = '';
+    } else if (payload.kind === 'error') {
+      title.textContent = 'Не удалось проверить обновления';
+      msg.textContent = payload.message || 'Либо нет новой версии, либо сеть недоступна.';
+      actions.innerHTML = `<button id="update-later" class="btn btn-ghost">Закрыть</button>`;
+      toast.hidden = false;
+      toast.style.display = '';
+    } else if (payload.kind === 'not-available' || payload.kind === 'checking') {
+      // silent checks should not disrupt an active update flow
+      const active = state.updateState.kind === 'downloading' || state.updateState.kind === 'downloaded';
+      if (!active) {
+        toast.hidden = true;
+        toast.style.display = 'none';
+      }
+      return;
+    }
+
+    const later = $('update-later');
+    if (later) later.addEventListener('click', () => {
+      hideUpdateToast();
+    });
+    const downloadBtn = $('update-download');
+    if (downloadBtn) downloadBtn.addEventListener('click', async () => {
+      downloadBtn.disabled = true;
+      downloadBtn.textContent = 'Загружаем…';
+      if (window.api && typeof window.api.updateDownload === 'function') {
+        await window.api.updateDownload();
+      }
+    });
+    const installBtn = $('update-install');
+    if (installBtn) installBtn.addEventListener('click', async () => {
+      installBtn.disabled = true;
+      installBtn.textContent = 'Устанавливаем…';
+      if (window.api && typeof window.api.updateInstall === 'function') {
+        await window.api.updateInstall();
+      }
+    });
+  }
+
+  function hideUpdateToast() {
+    const toast = $('update-toast');
+    if (toast) toast.hidden = true;
+    state.updateState = { kind: null, version: null, percent: null };
+  }
+
+  function bindUpdateEvents() {
+    if (window.api && typeof window.api.onUpdateEvent === 'function') {
+      window.api.onUpdateEvent((payload) => {
+        if (!payload) return;
+        updateModalHtml(payload);
+      });
+    }
+  }
+
   // ---------- init ----------
   async function init() {
     bindEvents();
@@ -406,6 +494,7 @@
     if (window.api && typeof window.api.onProgress === 'function') {
       window.api.onProgress((payload) => handleProgress(payload));
     }
+    bindUpdateEvents();
     await refreshAppInfo();
     setIdleStatus();
   }
@@ -539,6 +628,7 @@
 
   async function loadFolder(folderPath) {
     closePreview();
+    hideUpdateToast();
     state.folderPath = folderPath;
     state.analysis = null;
     state.compare = { enabled: state.compare.enabled, aPath: null, bPath: null, result: null };

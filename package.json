@@ -16,11 +16,13 @@
   },
   "dependencies": {
     "diff": "^10.0.1",
+    "electron-updater": "^6.8.11",
     "pdf-parse": "^2.4.5"
   },
   "devDependencies": {
     "electron": "^45.8.2",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "jsdom": "^31.3.0"
   },
   "build": {
     "appId": "ru.docanalyst.app",
@@ -53,6 +55,11 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "DocAnalyst"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "zigorminsk-debug",
+      "repo": "doc-analyst"
     }
   }
 }

@@ -26,6 +26,8 @@ GUI — HTML/CSS/JavaScript (Electron), установочный `Setup`-exe с�
 - **Активация лицензией Google Authenticator** — программа требует 6-значный код Google Authenticator,
   подтверждающий право владения. После успешной активации программа работает только на
   компьютере, где активирована (привязка к MachineGuid Windows через хэш machine-id).
+- **Автообновление** — при запуске и час от часу программа проверяет GitHub Releases; при доступной
+  обновлённой версии предлагает скачать и установить её (доступно в собранном exe).
 - **Данные разработчика** — в боковой панели указано название, адрес, телефон, e-mail и часы работы
   компании.
 
@@ -76,9 +78,9 @@ node scripts/generate-license.js
 
 1. ставит номер сборки = номер запуска (`Math.max(1, GITHUB_RUN_NUMBER)`);
 2. записывает секрет лицензии в `assets/license.json` (из секрета `LICENSE_SECRET`);
-3. собирает установочный `Setup-exe` (Electron + electron-builder, NSIS);
-4. загружает exe как artifact `DocAnalyst-Build-<n>`;
-5. публикует релиз `v1.0.<n>` с подписью «Сборка №<n> — v1.0.<n>».
+3. собирает установочный `Setup-exe` (Electron + electron-builder, NSIS) и `latest.yml` для автообновления;
+4. загружает exe и `latest.yml` как artifact `DocAnalyst-Build-<n>`;
+5. публикует релиз `v1.0.<n>` с exe и `latest.yml` с подписью «Сборка №<n> — v1.0.<n>».
 
 Для проверки сборки локально (без Docker):
 
