@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>DocAnalyst — Анализатор документов</title>
+  <link rel="icon" type="image/png" href="../assets/icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar" class="sidebar">
+      <div class="brand">
+        <img src="../assets/icon.png" alt="" class="brand-icon">
+        <div class="brand-text">
+          <div class="brand-title">DocAnalyst</div>
+          <div class="brand-sub">Анализатор документов</div>
+        </div>
+      </div>
+
+      <section class="card folder-card">
+        <h2 class="card-h2">Папка с документами</h2>
+        <button id="btn-pick" class="btn btn-primary btn-block">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+          Выбрать папку
+        </button>
+        <div id="folder-path" class="folder-path muted">Папка не выбрана</div>
+        <button id="btn-open-folder" class="btn btn-ghost btn-block" disabled>Открыть Windows Проводником</button>
+      </section>
+
+      <section class="card" id="primary-card" hidden>
+        <label class="label" for="primary-select">Главный документ (первый в папке)</label>
+        <select id="primary-select" class="select"></select>
+        <div id="primary-meta" class="muted tiny"></div>
+      </section>
+
+      <section class="card docs-card">
+        <div class="card-head-inline">
+          <h2 class="card-h2">Документы <span id="docs-count" class="count-badge">0</span></h2>
+        </div>
+        <input id="docs-search" class="search-input" type="search" placeholder="Поиск по имени…" autocomplete="off">
+        <div id="docs-list" class="docs-list"></div>
+      </section>
+
+      <section class="card">
+        <label class="check-line">
+          <input type="checkbox" id="chk-compare">
+          <span>Режим сравнения документов</span>
+        </label>
+        <div class="muted tiny">Включает блок «Сравнение документов» и добавляет сравнение в журнал.</div>
+      </section>
+    </aside>
+
+    <main class="main">
+      <div id="welcome" class="welcome">
+        <div class="welcome-hero">
+          <img src="../assets/icon.png" alt="" class="welcome-icon">
+          <h1>Анализатор документов</h1>
+          <p class="welcome-sub">Выберите папку с документами. Программа автоматически проанализирует первый документ,
+            выдаст пункты для анализа, сопоставит допсоглашения по наименованию контрагента и соберёт журнал анализа.</p>
+          <button id="btn-pick-hero" class="btn btn-primary btn-lg">Выбрать папку с документами</button>
+          <p class="welcome-hint">Поддерживаются .txt, .md, .csv, .json, .html, .xml, .pdf и др.</p>
+        </div>
+      </div>
+
+      <div id="content" hidden>
+        <header class="topbar">
+          <div class="topbar-title">
+            <h1>Анализ документов</h1>
+            <p id="topbar-sub" class="muted"></p>
+          </div>
+          <span id="build-badge" class="build-badge"></span>
+        </header>
+
+        <section class="card" id="analysis-card">
+          <div class="card-head-inline">
+            <h2 class="card-h2">Пункты анализа</h2>
+            <div class="btn-group">
+              <button id="btn-run" class="btn btn-primary">Провести анализ</button>
+              <button id="btn-select-all" class="btn btn-ghost">Отметить все</button>
+              <button id="btn-clear" class="btn btn-ghost">Очистить выбор</button>
+            </div>
+          </div>
+          <p class="hint" id="checklist-hint"></p>
+          <div class="points-list" id="points-list"></div>
+        </section>
+
+        <section class="card" id="registry-card">
+          <div class="card-head-inline">
+            <h2 class="card-h2">Реестр анализа</h2>
+            <span id="registry-info" class="muted tiny"></span>
+          </div>
+          <div id="registry-body" class="registry-body"></div>
+        </section>
+
+        <section class="card journal-card" id="journal-section">
+          <div class="card-head-inline">
+            <h2 class="card-h2">Журнал анализа</h2>
+            <div class="journal-toggles">
+              <label class="check-line"><input type="checkbox" id="j-sources" checked> Источники</label>
+              <label class="check-line"><input type="checkbox" id="j-addenda" checked> Правки по допсоглашениям</label>
+              <label class="check-line"><input type="checkbox" id="j-compare" checked> Сравнение</label>
+              <button id="btn-print" class="btn btn-primary">
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v6H6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+                Печать
+              </button>
+            </div>
+          </div>
+          <div id="journal-view" class="journal-page"></div>
+        </section>
+
+        <section class="card" id="compare-section" hidden>
+          <div class="card-head-inline">
+            <h2 class="card-h2">Сравнение документов</h2>
+            <span class="muted tiny">расхождения и правки между двумя документами</span>
+          </div>
+          <div class="compare-controls">
+            <div class="compare-select-row">
+              <label for="compare-a">Документ A</label>
+              <select id="compare-a" class="select"></select>
+            </div>
+            <div class="compare-select-row">
+              <label for="compare-b">Документ B</label>
+              <select id="compare-b" class="select"></select>
+            </div>
+            <button id="btn-compare" class="btn btn-primary">Сравнить</button>
+          </div>
+          <div id="compare-body"></div>
+        </section>
+
+        <div id="empty-content" hidden>
+          <div class="empty-notice">
+            <h3>В папке нет поддерживаемых документов</h3>
+            <p class="muted">Поддерживаются .txt, .md, .markdown, .csv, .json, .html, .htm, .log, .xml, .pdf.</p>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <div id="modal-backdrop" hidden>
+    <div class="modal-panel" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <div class="modal-title-wrap">
+          <span id="modal-title" class="modal-title"></span>
+          <span id="modal-sub" class="muted tiny"></span>
+        </div>
+        <div class="modal-head-actions">
+          <button id="modal-open-in-os" class="btn btn-ghost">Открыть в системе</button>
+          <button id="modal-close" class="btn btn-ghost">Закрыть</button>
+        </div>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="renderer.js"></script>
+</body>
+</html>

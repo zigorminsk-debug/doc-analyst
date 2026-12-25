@@ -1,0 +1,749 @@
+/* eslint-disable no-unused-vars */
+(function () {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+
+  const POINTS_META = [
+    { id: 'counterparty', title: 'Наименование контрагента' },
+    { id: 'number', title: 'Номер договора' },
+    { id: 'date', title: 'Дата договора' },
+    { id: 'subject', title: 'Предмет договора' },
+    { id: 'validity', title: 'Срок действия' },
+    { id: 'start_date', title: 'Начало действия' },
+    { id: 'end_date', title: 'Окончание действия' },
+    { id: 'amount', title: 'Сумма договора' },
+    { id: 'payment', title: 'Условия оплаты' },
+    { id: 'penalties', title: 'Ответственность / штрафы' }
+  ];
+
+  const state = {
+    folderPath: null,
+    documents: [],
+    primaryPath: null,
+    selectedPoints: new Set(),
+    analysis: null,
+    compare: { enabled: false, aPath: null, bPath: null, result: null },
+    journal: { sources: true, addenda: true, compare: true },
+    search: ''
+  };
+
+  const ICON_FILE = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>';
+  const ICON_EYE = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 12S5 5.5 12 5.5 22.5 12 22.5 12 19 18.5 12 18.5 1.5 12 1.5 12z"/><circle cx="12" cy="12" r="3.2"/></svg>';
+
+  // ---------- helpers ----------
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function fmtBytes(n) {
+    if (n === null || n === undefined || isNaN(n)) return '—';
+    if (n < 1024) return n + ' Б';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' КБ';
+    return (n / (1024 * 1024)).toFixed(1) + ' МБ';
+  }
+
+  function fmtMtime(ms) {
+    if (!ms) return '—';
+    try { return new Date(ms).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' }); } catch (e) { return '—'; }
+  }
+
+  function typeLabel(t) {
+    return t === 'договор' ? 'Договор' : t === 'допсоглашение' ? 'Дополнительное соглашение' : t === 'документ' ? 'Документ' : 'Документ';
+  }
+
+  function badgeHtml(t, extraClass) {
+    const cls = t === 'договор' ? 'badge badge-contract' : t === 'допсоглашение' ? 'badge badge-addendum' : 'badge badge-doc';
+    const text = t === 'договор' ? 'Договор' : t === 'допсоглашение' ? 'ДС' : 'Документ';
+    return `<span class="${cls} ${extraClass || ''}">${text}</span>`;
+  }
+
+  function primaryDoc() {
+    return state.documents.find(d => d.path === state.primaryPath) || state.documents[0] || null;
+  }
+
+  function otherDocs() {
+    return state.documents.filter(d => d.path !== state.primaryPath);
+  }
+
+  // ---------- init ----------
+  async function init() {
+    bindEvents();
+    await refreshAppInfo();
+  }
+
+  async function refreshAppInfo() {
+    try {
+      const info = await window.api.getAppInfo();
+      window._build = info || {};
+      const badge = $('build-badge');
+      if (info && info.buildNumber && info.buildNumber > 0) {
+        badge.textContent = `Сборка №${info.buildNumber} · v${info.version}`;
+      } else {
+        badge.textContent = `Дев. сборка · v${info ? info.version : ''}`;
+      }
+    } catch (e) {
+      const badge = $('build-badge');
+      if (badge) badge.textContent = '';
+    }
+  }
+
+  function bindEvents() {
+    $('btn-pick').addEventListener('click', pickFolder);
+    $('btn-pick-hero').addEventListener('click', pickFolder);
+    $('btn-open-folder').addEventListener('click', async () => {
+      if (state.folderPath) await window.api.openFolder(state.folderPath);
+    });
+    $('docs-search').addEventListener('input', (e) => { state.search = e.target.value; renderDocsList(); });
+    $('docs-list').addEventListener('click', onDocListClick);
+    $('primary-select').addEventListener('change', onPrimaryChange);
+
+    $('points-list').addEventListener('change', onPointChange);
+    $('btn-run').addEventListener('click', () => runAnalysis(true));
+    $('btn-clear').addEventListener('click', clearSelection);
+    $('btn-select-all') && $('btn-select-all').addEventListener('click', selectAll);
+
+    $('chk-compare').addEventListener('change', onCompareToggle);
+    $('j-sources').addEventListener('change', (e) => { state.journal.sources = e.target.checked; renderJournal(); });
+    $('j-addenda').addEventListener('change', (e) => { state.journal.addenda = e.target.checked; renderJournal(); });
+    $('j-compare').addEventListener('change', (e) => { state.journal.compare = e.target.checked; renderJournal(); });
+    $('btn-print').addEventListener('click', () => window.print());
+
+    $('btn-compare').addEventListener('click', () => runCompare());
+    $('compare-a').addEventListener('change', () => { state.compare.aPath = $('compare-a').value; runCompare(); });
+    $('compare-b').addEventListener('change', () => { state.compare.bPath = $('compare-b').value; runCompare(); });
+
+    $('modal-close').addEventListener('click', closeModal);
+    $('modal-backdrop').addEventListener('click', (e) => { if (e.target === $('modal-backdrop')) closeModal(); });
+    $('modal-open-in-os').addEventListener('click', async () => {
+      if (state.openedPath) await window.api.openDocument(state.openedPath);
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+
+    $('journal-view').addEventListener('click', onJournalClick);
+  }
+
+  // ---------- folder ----------
+  async function pickFolder() {
+    try {
+      const folder = await window.api.pickFolder();
+      if (folder) await loadFolder(folder);
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  async function loadFolder(folderPath) {
+    state.folderPath = folderPath;
+    state.analysis = null;
+    state.compare = { enabled: state.compare.enabled, aPath: null, bPath: null, result: null };
+
+    const result = await window.api.scanFolder(folderPath);
+    if (!result) return;
+    state.search = '';
+    $('docs-search').value = '';
+    state.documents = result.documents || [];
+    state.documents.forEach((d, i) => { d._index = i; });
+
+    $('folder-path').textContent = folderPath;
+    $('folder-path').classList.add('has-path');
+    $('btn-open-folder').disabled = false;
+
+    if (!state.documents.length) {
+      $('welcome').hidden = true;
+      $('content').hidden = false;
+      $('empty-content').hidden = false;
+      $('analysis-card').hidden = true;
+      $('registry-card').hidden = true;
+      $('journal-section').hidden = true;
+      $('compare-section').hidden = true;
+      $('primary-card').hidden = true;
+      $('docs-count').textContent = '0';
+      $('topbar-sub').textContent = 'Папка пуста';
+      $('docs-list').innerHTML = '';
+      return;
+    }
+
+    $('empty-content').hidden = true;
+    $('welcome').hidden = true;
+    $('content').hidden = false;
+    $('primary-card').hidden = false;
+    $('analysis-card').hidden = false;
+    $('registry-card').hidden = false;
+    $('journal-section').hidden = false;
+
+    const first = state.documents[0];
+    state.primaryPath = first.path;
+    const fields = first.fields || {};
+    state.selectedPoints = new Set(POINTS_META.filter(p => fields[p.id]).map(p => p.id));
+
+    renderAll();
+    runAnalysis(false);
+  }
+
+  function clearSelection() {
+    state.selectedPoints = new Set();
+    state.analysis = null;
+    renderChecklist();
+    renderRegistry();
+    renderJournal();
+  }
+
+  function selectAll() {
+    state.selectedPoints = new Set(POINTS_META.map(p => p.id));
+    renderChecklist();
+    renderJournal();
+  }
+
+  function onPointChange(e) {
+    const input = e.target.closest('input[data-point]');
+    if (!input) return;
+    const id = input.dataset.point;
+    if (input.checked) state.selectedPoints.add(id);
+    else state.selectedPoints.delete(id);
+    const label = input.closest('.point-item');
+    if (label) label.classList.toggle('checked', input.checked);
+    renderAnalysisButton();
+    runAnalysis(false);
+  }
+
+  function onPrimaryChange(e) {
+    state.primaryPath = e.target.value;
+    const doc = primaryDoc();
+    if (doc) {
+      const fields = doc.fields || {};
+      state.selectedPoints = new Set(POINTS_META.filter(p => fields[p.id]).map(p => p.id));
+      state.analysis = null;
+    }
+    renderAll(false);
+    runAnalysis(false);
+  }
+
+  async function runAnalysis(userInitiated) {
+    const doc = primaryDoc();
+    if (!doc) return;
+    if (!state.selectedPoints.size) {
+      state.analysis = null;
+      renderRegistry();
+      renderJournal();
+      return;
+    }
+    $('btn-run').disabled = true;
+    $('btn-run').textContent = 'Анализируем…';
+    try {
+      const result = await window.api.runAnalysis({
+        folderPath: state.folderPath,
+        primaryPath: state.primaryPath,
+        pointIds: Array.from(state.selectedPoints)
+      });
+      state.analysis = result;
+    } catch (e) {
+      console.error(e);
+      state.analysis = null;
+    } finally {
+      $('btn-run').disabled = false;
+      $('btn-run').textContent = 'Провести анализ';
+    }
+    renderRegistry();
+    renderJournal();
+  }
+
+  // ---------- rendering ----------
+  function renderAll(reRenderChecklist) {
+    if (reRenderChecklist !== false) renderChecklist();
+    renderDocsList();
+    renderPrimarySelect();
+    renderPrimaryMeta();
+    renderRegistry();
+    renderJournal();
+    renderCompareControls();
+    renderCompare();
+    renderTopbar();
+    renderDocsCount();
+  }
+
+  function renderTopbar() {
+    const docs = state.documents;
+    const addCount = docs.filter(d => d.type === 'допсоглашение').length;
+    const contractCount = docs.filter(d => d.type === 'договор').length;
+    const total = docs.length;
+    $('topbar-sub').textContent = `${total} документов · ${contractCount} договора · ${addCount} допсоглашений`;
+  }
+
+  function renderPrimarySelect() {
+    const sel = $('primary-select');
+    sel.innerHTML = state.documents.map(d =>
+      `<option value="${esc(d.path)}" ${d.path === state.primaryPath ? 'selected' : ''}>${esc(d.name)}</option>`
+    ).join('');
+    if (state.primaryPath) sel.value = state.primaryPath;
+  }
+
+  function renderPrimaryMeta() {
+    const doc = primaryDoc();
+    if (!doc) return;
+    const meta = doc.fields || {};
+    const type = doc.type || 'Документ';
+    $('primary-meta').textContent = [
+      typeLabel(type),
+      meta.counterparty || null,
+      meta.number ? '№ ' + meta.number : null,
+      meta.date ? 'от ' + meta.date : null
+    ].filter(Boolean).join(' · ');
+  }
+
+  function renderDocsCount() {
+    $('docs-count').textContent = String(state.documents.length);
+  }
+
+  function renderDocsList() {
+    const box = $('docs-list');
+    const q = String(state.search || '').trim().toLowerCase();
+    const filtered = state.documents.filter(d => !q || d.name.toLowerCase().includes(q) || d.relPath.toLowerCase().includes(q));
+    if (!filtered.length) {
+      box.innerHTML = '<div class="muted tiny" style="padding:10px 4px">Документы не найдены</div>';
+      return;
+    }
+    box.innerHTML = filtered.map(d => `
+      <div class="doc-item ${d.path === state.primaryPath ? 'is-primary' : ''}" data-path="${esc(d.path)}" title="Сделать главным: ${esc(d.name)}">
+        <span class="doc-item-main">
+          <div class="doc-item-name">${esc(d.name)}</div>
+          <div class="doc-item-meta">${badgeHtml(d.type)} ${esc((d.fields && d.fields.counterparty) || '')}</div>
+        </span>
+        <span class="doc-item-actions">
+          <button class="doc-icon-btn" data-action="view" title="Открыть документ">${ICON_EYE}</button>
+        </span>
+      </div>
+    `).join('');
+  }
+
+  function onDocListClick(e) {
+    const btn = e.target.closest('[data-action="view"]');
+    const item = e.target.closest('.doc-item');
+    if (btn && item) {
+      e.stopPropagation();
+      openDocModal(item.dataset.path);
+      return;
+    }
+    if (item && item.dataset.path) {
+      state.primaryPath = item.dataset.path;
+      const doc = primaryDoc();
+      const fields = doc.fields || {};
+      state.selectedPoints = new Set(POINTS_META.filter(p => fields[p.id]).map(p => p.id));
+      state.analysis = null;
+      renderAll(false);
+      runAnalysis(false);
+    }
+  }
+
+  function renderChecklist() {
+    const doc = primaryDoc();
+    const fields = doc ? (doc.fields || {}) : {};
+    $('checklist-hint').textContent = doc
+      ? `Главный документ: «${doc.name}». Отметьте пункты для анализа — найденные пункты отмечены по умолчанию.`
+      : '';
+    $('points-list').innerHTML = POINTS_META.map(p => {
+      const value = fields[p.id] || null;
+      const checked = state.selectedPoints.has(p.id);
+      const found = !!value;
+      return `
+        <label class="point-item ${checked ? 'checked' : ''} ${found ? '' : 'not-found'}" title="${esc(p.title)}">
+          <input type="checkbox" data-point="${p.id}" ${checked ? 'checked' : ''}>
+          <span class="point-item-body">
+            <span class="point-item-title"><span class="point-found-dot ${found ? '' : 'missing'}"></span>${p.title}</span>
+            <span class="point-item-value ${found ? '' : 'value-missing'}">${found ? esc(value.length > 140 ? value.slice(0, 139) + '…' : value) : 'Не найдено в документе'}</span>
+          </span>
+        </label>
+      `;
+    }).join('');
+    renderAnalysisButton();
+  }
+
+  function renderAnalysisButton() {
+    const has = state.selectedPoints.size > 0;
+    const btn = $('btn-run');
+    btn.disabled = !has;
+    btn.title = has ? '' : 'Выберите хотя бы один пункт анализа';
+  }
+
+  function renderRegistry() {
+    const box = $('registry-body');
+    const analysis = state.analysis;
+    if (!analysis || !analysis.analysis) {
+      box.innerHTML = '<div class="registry-empty">Пока нет результатов. Выберите пункты и нажмите «Провести анализ».</div>';
+      $('registry-info').textContent = '';
+      return;
+    }
+    if (!analysis.analysis.length) {
+      box.innerHTML = '<div class="registry-empty">Выберите пункты анализа, чтобы сформировать реестр.</div>';
+      $('registry-info').textContent = '';
+      return;
+    }
+    $('registry-info').textContent = `${analysis.stats ? analysis.stats.matchedAddenda : 0} допсоглашений · ${analysis.analysis.length} пунктов`;
+    const addendaFound = (analysis.addenda && analysis.addenda.length) || 0;
+
+    box.innerHTML = analysis.analysis.map(row => {
+      const final = row.final || { text: '—', changed: false, note: '' };
+      const docName = analysis.primaryName;
+      const addendaRows = (row.addenda || []).filter(r => true); // all addenda rows
+      const addendaHtml = addendaRows.length
+        ? addendaRows.map(r => `
+            <div class="addenda-entry ${r.value ? '' : 'no-change'}">
+              <span class="addenda-name">${esc(r.docName)}</span>
+              <span class="addenda-value">${r.value ? esc(r.value) : 'не изменялось'}</span>
+              <span class="addenda-reason">${r.reason ? 'по ' + esc(r.reason) : ''}</span>
+            </div>`).join('')
+        : `<div class="addenda-entry no-change">
+             <span class="addenda-name">Допсоглашения</span>
+             <span class="addenda-value">не найдено для контрагента «${esc(primaryDoc() ? (primaryDoc().fields.counterparty || '—') : '—')}»</span>
+           </div>`;
+
+      return `
+        <div class="registry-row ${row.changed ? 'changed' : ''}">
+          <div class="registry-point">
+            <h3>${esc(row.title)}</h3>
+            <span class="found-state ${row.found ? 'found' : 'missing'}">${row.found ? '✓ найдено в документе' : 'не найдено'}</span>
+          </div>
+          <div class="registry-detail">
+            <div class="main-value ${row.main ? '' : 'empty'}">
+              <span class="label-inline">Основное значение · ${esc(docName)}</span>
+              ${row.main ? esc(row.main) : 'не найдено'}
+            </div>
+            <div class="addenda-block">
+              <span class="addenda-name">По допсоглашениям</span>
+              ${addendaHtml}
+            </div>
+            <div class="registry-final-row">
+              <div class="registry-final-line">
+                <span class="registry-final-label">Итоговое значение</span>
+                <span class="registry-final-value ${final.changed ? 'changed' : ''}">${esc(final.text)}</span>
+              </div>
+              ${final.note ? `<div class="registry-final-note">${esc(final.note)}</div>` : ''}
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  // ---------- journal ----------
+  function journalHtml(analysis, compareResult) {
+    const primary = primaryDoc();
+    const docs = analysis.documentsMeta || [];
+    const build = window._build || {};
+    const generated = analysis.generatedAt ? new Date(analysis.generatedAt).toLocaleString('ru-RU') : '—';
+    const addendaMap = new Map((analysis.addenda || []).map(a => [a.name, a.reason]));
+    const primaryFieldData = primary ? (primary.fields || {}) : {};
+
+    const docsRows = docs.map((d, i) => `
+      <tr>
+        <td>${i + 1}</td>
+        <td class="journal-doc-name">${esc(d.name)} ${d.isPrimary ? '<span class="journal-final"> (основное)</span>' : ''}</td>
+        <td>${badgeHtml(d.type)}</td>
+        <td>${d.counterparty ? esc(d.counterparty) : '<span class="journal-muted">—</span>'}</td>
+        <td>${fmtBytes(d.size)}</td>
+        <td>${d.matchedAddendum ? '<span class="journal-final">ДС найдено</span>' : '<span class="journal-muted">—</span>'}</td>
+      </tr>
+    `).join('');
+
+    const registryRows = analysis.analysis.map(row => {
+      const src = `${analysis.primaryName}`;
+      const addendaCell = (row.addenda || []).map(r => `
+        <div class="journal-value" style="margin-bottom:5px">
+          <span class="journal-addenda-badge">${esc(r.docName)}</span>
+          <span>${r.value ? esc(r.value) : 'не изменялось'}</span>
+        </div>
+      `).join('') || '<span class="journal-muted">Допсоглашений не найдено</span>';
+      const finalDisplay = `
+        <div class="journal-final-note">${row.final.note ? esc(row.final.note) : ''}</div>
+        <div class="journal-final ${row.final.changed ? 'changed' : ''}">${esc(row.final.text)}</div>
+      `;
+      const addendaTaken = state.journal.addenda;
+      const srcTaken = state.journal.sources;
+      return `
+        <tr class="journal-row-source" data-path="${esc(analysis.primaryPath || '')}">
+          <td class="journal-value"><b>${esc(row.title)}</b>${srcTaken ? `<div class="journal-source">Источник: ${esc(src)}</div>` : ''}</td>
+          <td class="journal-value">${row.main ? esc(row.main) : '<span class="journal-muted">не найдено</span>'}</td>
+          ${addendaTaken ? `<td class="journal-value journal-addenda-cell">${addendaCell}</td>` : ''}
+          <td class="journal-value">${finalDisplay}</td>
+        </tr>
+      `;
+    }).join('');
+
+    const registryEmpty = !analysis.analysis || !analysis.analysis.length
+      ? '<tr><td colspan="4" class="journal-muted" style="padding:12px">Нет выбранных пунктов — таблица анализа пуста.</td></tr>'
+      : null;
+    const registryBody = registryEmpty || registryRows;
+
+    const addendaSection = (analysis.addenda || []).length
+      ? `
+        <section class="journal-section">
+          <h3>Дополнительные соглашения</h3>
+          <ul class="journal-addenda-list">
+            ${(analysis.addenda || []).map(a => `
+              <li class="journal-row-source" data-path="${esc(a.path || '')}">
+                <div class="j-name">${esc(a.name)}</div>
+                <div class="j-meta">сопоставлен по: ${esc(a.reason || 'нд')}</div>
+              </li>
+            `).join('')}
+          </ul>
+        </section>
+      `
+      : '';
+
+    const compareSection = journalCompareHtml(compareResult);
+
+    return `
+      <div class="journal-inner">
+        <header class="journal-head">
+          <img src="../assets/icon.png" alt="" class="journal-logo">
+          <div>
+            <h1 class="journal-title">Журнал анализа документов</h1>
+            <p class="journal-subtitle">Папка: ${esc(analysis.folderPath || '—')}</p>
+            <div class="journal-meta">
+              <div><span class="k">Дата анализа:</span><span class="v">${esc(generated)}</span></div>
+              <div><span class="k">Главный документ:</span><span class="v">${esc(analysis.primaryName || '—')}</span></div>
+              <div><span class="k">Всего документов:</span><span class="v">${analysis.stats ? analysis.stats.total : 0}</span></div>
+              <div><span class="k">Договоров / ДС:</span><span class="v">${analysis.stats ? analysis.stats.contracts : 0} / ${analysis.stats ? analysis.stats.matchedAddenda : 0}</span></div>
+              <div><span class="k">Контрагент:</span><span class="v">${esc(primaryFieldData.counterparty || '—')}</span></div>
+              <div><span class="k">Сборка:</span><span class="v">${build.buildNumber > 0 ? '№' + build.buildNumber : 'dev'} · v${build.version || ''}</span></div>
+            </div>
+          </div>
+        </header>
+
+        <section class="journal-section">
+          <h3>Документы</h3>
+          <table class="journal-table">
+            <thead>
+              <tr><th>#</th><th>Наименование</th><th>Тип</th><th>Контрагент</th><th>Размер</th><th>Статус</th></tr>
+            </thead>
+            <tbody>${docsRows}</tbody>
+          </table>
+        </section>
+
+        <section class="journal-section">
+          <h3>Реестр анализа</h3>
+          <table class="journal-table ${state.journal.addenda ? '' : 'journal-no-addenda'}">
+            <thead>
+              <tr>${state.journal.addenda ? '<th>Пункт</th><th>Основное значение</th><th>По допсоглашениям</th>' : '<th>Пункт</th><th>Основное значение</th>'}<th>Итоговое значение</th></tr>
+            </thead>
+            <tbody>${registryBody}</tbody>
+          </table>
+        </section>
+
+        ${addendaSection}
+        ${compareSection}
+
+        <footer class="journal-foot">
+          <div class="journal-sign">
+            <div>Подготовил(а): ______________________</div>
+            <div class="line"></div>
+            <div>Дата: ____________________</div>
+          </div>
+          <div class="journal-sign">
+            <div>Проверил(а): ______________________</div>
+            <div class="line"></div>
+            <div>Дата: ____________________</div>
+          </div>
+        </footer>
+      </div>
+    `;
+  }
+
+  function journalCompareHtml(result) {
+    if (!state.journal.compare || !state.compare.enabled || !result) return '';
+    const fields = result.fields || [];
+    const changed = fields.filter(f => f.changed);
+    const rows = changed.map(f => `
+      <tr>
+        <td><b>${esc(f.title)}</b></td>
+        <td>${f.a ? esc(f.a) : '<span class="journal-muted">не найдено</span>'}</td>
+        <td>${f.b ? esc(f.b) : '<span class="journal-muted">не найдено</span>'}</td>
+      </tr>
+    `).join('');
+    return `
+      <section class="journal-section">
+        <h3>Сравнение документов</h3>
+        <p class="journal-muted">A: <b>${esc(result.aName)}</b> · B: <b>${esc(result.bName)}</b><br>
+          Расхождений в полях: ${changed.length} · Строк различия: +${result.diff.counts.add} / −${result.diff.counts.del}</p>
+        ${changed.length ? `
+        <table class="journal-table">
+          <thead><tr><th>Пункт</th><th>A</th><th>B</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+        ` : '<p class="journal-muted">Документы совпадают по всем пунктам.</p>'}
+      </section>
+    `;
+  }
+
+  function renderJournal() {
+    const view = $('journal-view');
+    if (!state.analysis) {
+      view.innerHTML = '<div class="journal-empty">Журнал будет сформирован после анализа.</div>';
+      return;
+    }
+    $('j-sources').checked = state.journal.sources;
+    $('j-addenda').checked = state.journal.addenda;
+    $('j-compare').checked = state.journal.compare;
+    view.innerHTML = journalHtml(state.analysis, state.compare.result);
+    view.classList.toggle('no-addenda', !state.journal.addenda);
+  }
+
+  function onJournalClick(e) {
+    const el = e.target.closest('.journal-row-source');
+    if (!el) return;
+    const path = el.dataset.path;
+    if (path) openDocModal(path);
+  }
+
+  // ---------- compare ----------
+  function renderCompareControls() {
+    const selA = $('compare-a');
+    const selB = $('compare-b');
+    const docs = state.documents;
+    const options = docs.map(d => `<option value="${esc(d.path)}">${esc(d.name)}</option>`).join('');
+    selA.innerHTML = options;
+    selB.innerHTML = options;
+    if (docs.length >= 2) {
+      state.compare.aPath = state.compare.aPath || state.primaryPath || docs[0].path;
+      state.compare.bPath = state.compare.bPath || (docs.find(d => d.path !== state.compare.aPath) || docs[1]).path;
+      selA.value = state.compare.aPath;
+      selB.value = state.compare.bPath;
+    } else if (docs.length === 1) {
+      state.compare.aPath = docs[0].path;
+      state.compare.bPath = docs[0].path;
+      selA.value = docs[0].path;
+      selB.value = docs[0].path;
+    }
+  }
+
+  async function runCompare() {
+    if (!state.documents.length) return;
+    const a = state.compare.aPath || state.primaryPath;
+    const b = state.compare.bPath;
+    if (!a || !b || a === b) return;
+    if ($('compare-a').value) { state.compare.aPath = $('compare-a').value; }
+    if ($('compare-b').value) { state.compare.bPath = $('compare-b').value; }
+    $('btn-compare').disabled = true;
+    $('btn-compare').textContent = 'Сравниваем…';
+    try {
+      state.compare.result = await window.api.compareDocs({ aPath: state.compare.aPath, bPath: state.compare.bPath });
+    } catch (e) {
+      console.error(e);
+      state.compare.result = null;
+    } finally {
+      $('btn-compare').disabled = false;
+      $('btn-compare').textContent = 'Сравнить';
+    }
+    renderCompare();
+    renderJournal();
+  }
+
+  function renderCompare() {
+    const box = $('compare-body');
+    const r = state.compare.result;
+    const section = $('compare-section');
+    if (!state.compare.enabled) {
+      section.hidden = true;
+      return;
+    }
+    section.hidden = false;
+    if (!r) {
+      box.innerHTML = '<div class="compare-empty">Выберите два документа и нажмите «Сравнить».</div>';
+      return;
+    }
+    const changed = r.fields.filter(f => f.changed);
+    const same = r.fields.filter(f => !f.changed);
+    const flatLines = [];
+    for (const seg of r.diff.ops) {
+      for (const ln of seg.lines) flatLines.push({ type: seg.type, text: ln });
+    }
+    const maxLines = 400;
+    const linesToShow = flatLines.slice(0, maxLines);
+    const hidden = flatLines.length - linesToShow.length;
+
+    box.innerHTML = `
+      <div class="diff-summary">
+        <span class="diff-chip ${r.diff.counts.add ? 'add' : 'eq'}">+${r.diff.counts.add} строк добавлено</span>
+        <span class="diff-chip ${r.diff.counts.del ? 'del' : 'eq'}">−${r.diff.counts.del} строк удалено</span>
+        <span class="diff-chip eq">${r.diff.counts.eq} неизменных</span>
+        <span class="diff-chip eq">${changed.length} / ${r.totalFields} пунктов различаются</span>
+      </div>
+      <div class="diff-fields">
+        ${r.fields.map(f => `
+          <div class="diff-field">
+            <div class="diff-field-head">
+              <h4>${esc(f.title)}</h4>
+              <span class="diff-tag ${f.changed ? 'changed' : 'same'}">${f.changed ? 'Изменено' : 'Идентично'}</span>
+            </div>
+            <div class="diff-field-vals">
+              <div class="diff-field-val ${f.changed ? 'changed' : ''} ${f.a ? '' : 'missing'}">
+                <span class="tag">A · ${esc(r.aName)}</span>${f.a ? esc(f.a) : 'не найдено'}
+              </div>
+              <div class="diff-field-val ${f.changed ? 'changed' : ''} ${f.b ? '' : 'missing'}">
+                <span class="tag">B · ${esc(r.bName)}</span>${f.b ? esc(f.b) : 'не найдено'}
+              </div>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+      <div class="diff-lines">
+        ${linesToShow.map((l, i) => `<div class="diff-line-item ${l.type}"><span class="diff-line-no">${i + 1}</span><span class="diff-line-code">${esc(l.text)}</span></div>`).join('')}
+        ${hidden > 0 ? `<div class="compare-note">Показаны первые ${maxLines} строк. Осталось: ${hidden} строк.</div>` : ''}
+      </div>
+    `;
+  }
+
+  function onCompareToggle() {
+    state.compare.enabled = $('chk-compare').checked;
+    const section = $('compare-section');
+    section.hidden = !state.compare.enabled;
+    if (state.compare.enabled) {
+      renderCompareControls();
+      runCompare();
+    }
+    renderJournal();
+  }
+
+  // ---------- modal ----------
+  async function openDocModal(path) {
+    const backdrop = $('modal-backdrop');
+    state.openedPath = path;
+    backdrop.hidden = false;
+    $('modal-title').textContent = 'Загрузка…';
+    $('modal-sub').textContent = '';
+    $('modal-body').innerHTML = '<div class="muted tiny">Загружаем текст…</div>';
+    try {
+      const r = await window.api.readDocument(path);
+      if (!r) {
+        $('modal-title').textContent = 'Ошибка';
+        $('modal-body').innerHTML = '<div class="modal-error">Не удалось прочитать документ.</div>';
+        return;
+      }
+      $('modal-title').textContent = r.name || path;
+      const t = r.type;
+      $('modal-sub').textContent = `${typeLabel(t)} · ${r.relPath || ''}`;
+      const bad = r.error;
+      const body = r.text && r.text.trim() ? r.text : null;
+      $('modal-body').innerHTML = (bad ? `<div class="modal-error">${esc(bad)}</div>` : '') +
+        (body
+          ? `<pre class="modal-text">${esc(body)}</pre>`
+          : (bad ? '' : '<pre class="modal-text empty">Текст документа пуст.</pre>'));
+    } catch (e) {
+      $('modal-title').textContent = 'Ошибка';
+      $('modal-body').innerHTML = `<div class="modal-error">${esc(e.message || e)}</div>`;
+    }
+  }
+
+  function closeModal() {
+    $('modal-backdrop').hidden = true;
+    state.openedPath = null;
+  }
+
+  // ---------- kickoff ----------
+  init();
+})();

@@ -1,0 +1,75 @@
+name: Build Setup (Windows)
+
+on:
+  push:
+    branches:
+      - 'arena/a94eaca3-doc-analyst'
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Сборка Setup-exe (Windows)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+
+      - name: Set build number (номер = номер запуска)
+        run: node scripts/set-build-number.js ${{ github.run_number }}
+
+      - name: Build Setup exe
+        run: npm run dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Show artifacts
+        shell: pwsh
+        run: Get-ChildItem -Path dist -Recurse | Format-Table Name, Length, LastWriteTime -Auto
+
+      - name: Upload Setup exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DocAnalyst-Build-${{ github.run_number }}
+          path: dist/*.exe
+          if-no-files-found: error
+          compression-level: 9
+
+      - name: Create numbered release (номер = номер запуска)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          n="${{ github.run_number }}"
+          v="1.0.${n}"
+          tag="v${v}"
+          exe=$(ls dist/*.exe | head -n 1)
+          title="Сборка №${n} — ${v}"
+          notes="Автосборка из ветки \`${{ github.ref_name }}\` (коммит \`${{ github.sha }}\`).
+          * Номер сборки: ${n}
+          * Версия приложения: ${v}
+          * Сопровождающий архив со сборкой: artifact DocAnalyst-Build-${n}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag уже существует — обновление артефакта"
+            gh release upload "$tag" "$exe" --clobber
+          else
+            gh release create "$tag" "$exe" --title "$title" --notes "$notes" --repo "${{ github.repository }}"
+          fi
