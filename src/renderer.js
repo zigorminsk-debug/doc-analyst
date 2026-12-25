@@ -5,7 +5,8 @@
   const $ = (id) => document.getElementById(id);
 
   const POINTS_META = [
-    { id: 'counterparty', title: 'Наименование контрагента' },
+    { id: 'supplier', title: 'Поставщик' },
+    { id: 'buyer', title: 'Покупатель' },
     { id: 'number', title: 'Номер договора' },
     { id: 'date', title: 'Дата договора' },
     { id: 'subject', title: 'Предмет договора' },
@@ -31,6 +32,7 @@
     registrySort: { col: 'name', dir: 1 },
     previewOpen: false,
     previewDocPath: null,
+    previewRole: null,
     updateState: { kind: null, version: null, percent: null }
   };
 
@@ -90,7 +92,8 @@
   const REGISTRY_COLS = {
     name: { title: 'Документ', kind: 'text', get: d => d.name || '' },
     type: { title: 'Тип', kind: 'text', get: d => d.type || '' },
-    counterparty: { title: 'Контрагент', kind: 'text', get: d => (d.fields && d.fields.counterparty) || '' },
+    supplier: { title: 'Поставщик', kind: 'text', get: d => (d.fields && d.fields.supplier) || '' },
+    buyer: { title: 'Покупатель', kind: 'text', get: d => (d.fields && d.fields.buyer) || '' },
     number: { title: 'Номер договора', kind: 'text', get: d => (d.fields && d.fields.number) || '' },
     date: { title: 'Дата договора', kind: 'date', get: d => (d.fields && d.fields.date) || '' },
     subject: { title: 'Предмет', kind: 'text', get: d => (d.fields && d.fields.subject) || '' },
@@ -202,10 +205,10 @@
           const typeCell = `<td class="col-type">${badgeHtml(d.type)}</td>`;
           const cells = cols.slice(2).map(c => {
             const v = (d.fields && c !== 'name' && c !== 'type') ? (REGISTRY_COLS[c] ? REGISTRY_COLS[c].get(d) : '') : '';
-            const isCounterparty = c === 'counterparty';
-            const attr = isCounterparty ? ' data-cell="counterparty"' : '';
-            const cls = `col-${c} registry-cell-trunc${isCounterparty ? ' counterparty-cell' : ''}`;
-            return `<td class="${cls}"${attr} title="${esc(REGISTRY_COLS[c].title)}">${v ? (isCounterparty ? '<span class="counterparty-name">' + esc(v) + '</span>' : esc(v)) : '<span class="registry-muted">—</span>'}</td>`;
+            const isRole = c === 'supplier' || c === 'buyer';
+            const attr = isRole ? ` data-cell="role" data-role="${c}"` : '';
+            const cls = `col-${c} registry-cell-trunc${isRole ? ' counterparty-cell' : ''}`;
+            return `<td class="${cls}"${attr} title="${esc(REGISTRY_COLS[c].title)}">${v ? (isRole ? '<span class="counterparty-name">' + esc(v) + '</span>' : esc(v)) : '<span class="registry-muted">—</span>'}</td>`;
           }).join('');
           return `<tr data-path="${esc(d.path)}" class="${isPrimary ? 'row-primary' : ''}" title="${esc(d.relPath)}">${nameCell}${typeCell}${cells}</tr>`;
         }).join('');
@@ -301,22 +304,25 @@
   function closePreview() {
     state.previewOpen = false;
     state.previewDocPath = null;
+    state.previewRole = null;
     const backdrop = $('preview-backdrop');
     if (backdrop) backdrop.hidden = true;
   }
 
-  function openPreview(doc) {
+  function openPreview(doc, role) {
     if (!doc) return;
     state.previewDocPath = doc.path;
+    state.previewRole = role || 'supplier';
     state.previewOpen = true;
     renderPreview();
   }
 
-  function relatedDocsForCounterparty(counterparty) {
-    const q = String(counterparty || '').trim();
+  function relatedDocsForRole(role, value) {
+    const q = String(value || '').trim();
     if (!q) return [];
+    const norm = s => String(s || '').trim().toLowerCase().replace(/«|»/g, '');
     return state.documents
-      .filter(d => String((d.fields && d.fields.counterparty) || '').trim() === q)
+      .filter(d => norm((d.fields && d.fields[role]) || '') === norm(q))
       .slice()
       .sort((a, b) => a.name.localeCompare(b.name, 'ru'));
   }
@@ -329,12 +335,14 @@
     backdrop.hidden = false;
 
     const fields = doc.fields || {};
-    const counterparty = String(fields.counterparty || '').trim();
-    const related = relatedDocsForCounterparty(counterparty);
+    const role = state.previewRole === 'buyer' ? 'buyer' : 'supplier';
+    const roleValue = String(fields[role] || '').trim() || String(fields.counterparty || '').trim();
+    const roleLabel = role === 'buyer' ? 'покупателя' : 'поставщика';
+    const related = relatedDocsForRole(role, roleValue);
 
-    $('preview-title').textContent = counterparty || doc.name;
-    $('preview-sub').textContent = counterparty
-      ? `Документы контрагента «${counterparty}» · ${related.length}`
+    $('preview-title').textContent = roleValue || doc.name;
+    $('preview-sub').textContent = roleValue
+      ? `Документы ${roleLabel} «${roleValue}» · ${related.length}`
       : 'Просмотр документа';
 
     const fieldRows = POINTS_META
@@ -356,7 +364,7 @@
     const relatedHtml = related.length
       ? `
         <div class="preview-related">
-          <div class="preview-related-head">Документы с контрагентом (${related.length})</div>
+          <div class="preview-related-head">Документы с этим ${role === 'buyer' ? 'покупателем' : 'поставщиком'} (${related.length})</div>
           <div class="preview-related-list">
             ${related.map(d => `
               <div class="preview-related-item" data-path="${esc(d.path)}" title="Открыть документ">
@@ -367,9 +375,9 @@
           </div>
         </div>
       `
-      : (counterparty ? `
+      : (roleValue ? `
         <div class="preview-related">
-          <div class="preview-related-empty">Других документов с таким контрагентом не найдено</div>
+          <div class="preview-related-empty">Других документов с этим ${role === 'buyer' ? 'покупателем' : 'поставщиком'} не найдено</div>
         </div>
       ` : '');
 
@@ -569,10 +577,10 @@
     $('registry-rows').addEventListener('click', (e) => {
       const tr = e.target.closest('tr[data-path]');
       if (!tr) return;
-      const cell = e.target.closest('[data-cell="counterparty"]');
+      const cell = e.target.closest('[data-cell="role"]');
       if (cell) {
         const doc = state.documents.find(d => d.path === tr.dataset.path);
-        if (doc) openPreview(doc);
+        if (doc) openPreview(doc, cell.dataset.role);
         return;
       }
       openDocModal(tr.dataset.path);
@@ -963,7 +971,8 @@
         <td>${i + 1}</td>
         <td class="journal-doc-name">${esc(d.name)} ${d.isPrimary ? '<span class="journal-final"> (основное)</span>' : ''}</td>
         <td>${badgeHtml(d.type)}</td>
-        <td>${d.counterparty ? esc(d.counterparty) : '<span class="journal-muted">—</span>'}</td>
+        <td>${d.supplier ? esc(d.supplier) : '<span class="journal-muted">—</span>'}</td>
+        <td>${d.buyer ? esc(d.buyer) : '<span class="journal-muted">—</span>'}</td>
         <td>${fmtBytes(d.size)}</td>
         <td>${d.matchedAddendum ? '<span class="journal-final">ДС найдено</span>' : '<span class="journal-muted">—</span>'}</td>
       </tr>
@@ -1028,7 +1037,8 @@
               <div><span class="k">Главный документ:</span><span class="v">${esc(analysis.primaryName || '—')}</span></div>
               <div><span class="k">Всего документов:</span><span class="v">${analysis.stats ? analysis.stats.total : 0}</span></div>
               <div><span class="k">Договоров / ДС:</span><span class="v">${analysis.stats ? analysis.stats.contracts : 0} / ${analysis.stats ? analysis.stats.matchedAddenda : 0}</span></div>
-              <div><span class="k">Контрагент:</span><span class="v">${esc(primaryFieldData.counterparty || '—')}</span></div>
+              <div><span class="k">Поставщик:</span><span class="v">${esc(primaryFieldData.supplier || primaryFieldData.counterparty || '—')}</span></div>
+              <div><span class="k">Покупатель:</span><span class="v">${esc(primaryFieldData.buyer || '—')}</span></div>
               <div><span class="k">Сборка:</span><span class="v">${build.buildNumber > 0 ? '№' + build.buildNumber : 'dev'} · v${build.version || ''}</span></div>
             </div>
           </div>
@@ -1038,7 +1048,7 @@
           <h3>Документы</h3>
           <table class="journal-table">
             <thead>
-              <tr><th>#</th><th>Наименование</th><th>Тип</th><th>Контрагент</th><th>Размер</th><th>Статус</th></tr>
+              <tr><th>#</th><th>Наименование</th><th>Тип</th><th>Поставщик</th><th>Покупатель</th><th>Размер</th><th>Статус</th></tr>
             </thead>
             <tbody>${docsRows}</tbody>
           </table>

@@ -3,6 +3,7 @@
 const {
   POINTS,
   extractAll,
+  extractRoles,
   extensionPointValue,
   namesMatch,
   classifyDocument,
@@ -11,7 +12,6 @@ const {
   trimValue,
   extractDate,
   extractNumber,
-  extractCounterparty,
   durationBetween
 } = require('./parser');
 
@@ -30,7 +30,10 @@ function analyzeFolder({ folderPath, documents, primaryPath, selectedPointIds })
   if (!primary) return null;
 
   const fields = extractAll(primary.text || '');
-  const counterparty = fields.counterparty;
+  const roles = extractRoles(primary.text || '');
+  const supplier = fields.supplier || roles.supplier || fields.counterparty;
+  const buyer = fields.buyer || roles.buyer || null;
+  const counterparty = supplier; // главный контрагент для сопоставления допсоглашений
   const contractNumber = fields.number;
   const contractDate = fields.date;
 
@@ -74,20 +77,25 @@ function analyzeFolder({ folderPath, documents, primaryPath, selectedPointIds })
     });
   }
 
-  const documentsMeta = documents.map(d => ({
-    path: d.path,
-    name: d.name,
-    relPath: d.relPath,
-    ext: d.ext,
-    size: d.size,
-    mtime: d.mtime,
-    type: classifyDocument(d.name, d.text || ''),
-    counterparty: (d.path === primary.path ? counterparty : extractCounterparty(d.text || '')) || null,
-    number: d.path === primary.path ? contractNumber : extractNumber(d.text || ''),
-    date: d.path === primary.path ? contractDate : extractDate(d.text || ''),
-    isPrimary: d.path === primary.path,
-    matchedAddendum: matched.some(ad => ad.doc.path === d.path)
-  }));
+  const documentsMeta = documents.map(d => {
+    const docRoles = d.path === primary.path ? roles : extractRoles(d.text || '');
+    return {
+      path: d.path,
+      name: d.name,
+      relPath: d.relPath,
+      ext: d.ext,
+      size: d.size,
+      mtime: d.mtime,
+      type: classifyDocument(d.name, d.text || ''),
+      counterparty: d.path === primary.path ? counterparty : (docRoles.supplier || docRoles.buyer || extractRoles(d.text || '').supplier || null),
+      supplier: docRoles.supplier || null,
+      buyer: docRoles.buyer || null,
+      number: d.path === primary.path ? contractNumber : extractNumber(d.text || ''),
+      date: d.path === primary.path ? contractDate : extractDate(d.text || ''),
+      isPrimary: d.path === primary.path,
+      matchedAddendum: matched.some(ad => ad.doc.path === d.path)
+    };
+  });
 
   const contracts = documentsMeta.filter(d => d.type === 'договор').length;
   const addendaTotal = documentsMeta.filter(d => d.type === 'допсоглашение').length;
@@ -127,7 +135,8 @@ function matchAddendum(contractCtx, addendumDoc) {
       return { matched: true, reason: 'контрагент' };
     }
     // контрагент допсоглашения совпадает по названию
-    const addCt = extractCounterparty(text);
+    const addRoles = extractRoles(text);
+    const addCt = addRoles.supplier || addRoles.buyer || null;
     if (addCt && namesMatch(counterparty, addCt)) {
       return { matched: true, reason: 'контрагент' };
     }

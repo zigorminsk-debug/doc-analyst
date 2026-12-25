@@ -6,7 +6,8 @@
  */
 
 const POINTS = [
-  { id: 'counterparty', title: 'Наименование контрагента' },
+  { id: 'supplier', title: 'Поставщик' },
+  { id: 'buyer', title: 'Покупатель' },
   { id: 'number', title: 'Номер договора' },
   { id: 'date', title: 'Дата договора' },
   { id: 'subject', title: 'Предмет договора' },
@@ -84,12 +85,53 @@ function extractNumber(text) {
   return v.replace(/[.\-\/\s]+$/, '');
 }
 
+const SUPPLIER_ROLE = /(поставщик|продавец)/i;
+const BUYER_ROLE = /(покупатель|покупатель|заказчик)/i;
+
+const COMPANY_RE = /(?:ООО|ОАО|ЗАО|ПАО|АО|ИП|ЧОУ|НКО)\s*(?:«[^»]{2,120}»|"[^"]{2,120}"|[А-ЯЁA-Za-z][\w\s\-,.]{2,90})/i;
+
+/** Все компании в тексте (по порядку появления, без дублей). */
+function findAllCompanies(text) {
+  const seen = new Set();
+  const out = [];
+  for (const m of String(text).matchAll(/(?:ООО|ОАО|ЗАО|ПАО|АО|ИП|ЧОУ|НКО)\s*(?:«[^»]{2,120}»|"[^"]{2,120}"|[А-ЯA-Za-z][\w\s\-,.]{2,90})/ig)) {
+    const v = normalizeName(collapse(m[0]));
+    if (v && !seen.has(v)) { seen.add(v); out.push(collapse(m[0])); }
+  }
+  return out;
+}
+
+function firstCompanyInLine(line) {
+  const companies = findAllCompanies(line);
+  return companies.length ? companies[0] : null;
+}
+
+/** Правильная розбивка контрагентов: поставщик и покупатель. */
+function extractRoles(text) {
+  const lines = String(text).split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  let supplier = null;
+  let buyer = null;
+  for (const ln of lines) {
+    if (SUPPLIER_ROLE.test(ln) && !supplier) supplier = firstCompanyInLine(ln);
+    if (BUYER_ROLE.test(ln) && !buyer) buyer = firstCompanyInLine(ln);
+    if (supplier && buyer) break;
+  }
+  const companies = findAllCompanies(text);
+  if (!supplier) supplier = companies[0] || null;
+  if (!buyer) buyer = companies.find(c => normalizeName(c) !== normalizeName(supplier)) || null;
+  // не накладываем одну компанию на оба роли
+  if (supplier && buyer && normalizeName(supplier) === normalizeName(buyer)) buyer = null;
+  return { supplier, buyer };
+}
+
 /** Контрагент: фирма «ООО «Ромашка»», «АО ...» и т.п. */
 function extractCounterparty(text) {
-  const ent = String(text).match(/(?:ООО|ОАО|ЗАО|ПАО|АО|ИП|ЧОУ|НКО)\s*(?:«[^»]{2,120}»|"[^"]{2,120}"|[А-ЯЁ][\w\s\-,.]{2,90})/i);
+  const roles = extractRoles(text);
+  if (roles.supplier) return roles.supplier;
+  if (roles.buyer) return roles.buyer;
+  const ent = String(text).match(COMPANY_RE);
   if (ent) {
     let v = collapse(ent[0]);
-    // убрать хвостовые хвосты типа «ООО» с запятой
     v = v.replace(/,\s*$/, '');
     if (v.length >= 4) return trimValue(v, 120);
   }
@@ -132,7 +174,7 @@ function extractAmount(text, opts) {
   return null;
 }
 
-/** Строка со сроком действия. */
+/** Строка со сроком действия (сырой текст, для отладки). */
 function extractValidityLine(text) {
   const lines = String(text).split(/\r?\n/);
   for (const ln of lines) {
@@ -144,36 +186,93 @@ function extractValidityLine(text) {
   return null;
 }
 
-/** Начало/конец действия: даты в строках со словами «срок», «действ». */
+/** Парсит продолжительность из строки: «2 года», «12 месяцев», «365 дней». */
+function parseDuration(line) {
+  const m = String(line || '').match(/(\d+(?:[.,]\d+)?)\s*(год(?:а|ов|у|ам|ом)|мес(?:яца|яц|иев|ят|ец|яц|ев)|дне(?:й|я|й)|неделя|недель|дн)/i);
+  if (!m) return null;
+  const n = parseFloat(String(m[1]).replace(',', '.'));
+  if (isNaN(n) || n <= 0) return null;
+  const unit = m[2].toLowerCase();
+  if (/год/.test(unit)) return { months: Math.round(n * 12) };
+  if (/мес/.test(unit)) return { months: Math.round(n) };
+  if (/нед/.test(unit)) return { days: Math.round(n * 7) };
+  if (/дн/.test(unit)) return { days: Math.round(n) };
+  return null;
+}
+
+function addDuration(dateStr, dur) {
+  const d = parseDate(dateStr);
+  if (!d || !dur) return null;
+  if (dur.months) d.setMonth(d.getMonth() + dur.months);
+  if (dur.days) d.setDate(d.getDate() + dur.days);
+  return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`;
+}
+
+function compareDates(a, b) {
+  const da = parseDate(a);
+  const db = parseDate(b);
+  if (!da || !db) return 0;
+  return da.getTime() - db.getTime();
+}
+
+/** Парсит строку срока действия и возвращает { start, end }. */
+function parseValidityLine(line) {
+  const dates = extractDates(line).map(d => d.value);
+
+  // "с ... по ..." / "от ... до ..." / "со ... через ..."
+  let m = line.match(/(?:с|от|со)\s*(\d{1,2}[.\-\/]\d{1,2}[.\-\/]\d{2,4})\s*(?:по|до|вплоть\s+до|через|—|–|-|на)\s*(\d{1,2}[.\-\/]\d{1,2}[.\-\/]\d{2,4})/i);
+  if (m) {
+    const start = isValidDateParts(m[1].split(/[.\-\/]/)[0], m[1].split(/[.\-\/]/)[1], m[1].split(/[.\-\/]/)[2]);
+    const end = isValidDateParts(m[2].split(/[.\-\/]/)[0], m[2].split(/[.\-\/]/)[1], m[2].split(/[.\-\/]/)[2]);
+    if (start && end) return { start, end };
+  }
+
+  // "до <дата>" — только конец
+  m = line.match(/(?:до|по)\s*(\d{1,2}[.\-\/]\d{1,2}[.\-\/]\d{2,4})/i);
+  if (m) {
+    const end = isValidDateParts(m[1].split(/[.\-\/]/)[0], m[1].split(/[.\-\/]/)[1], m[1].split(/[.\-\/]/)[2]);
+    if (end) {
+      const earlier = dates.find(dd => compareDates(dd, end) < 0) || null;
+      return { start: earlier, end };
+    }
+  }
+
+  // "с <дата>" — только начало
+  m = line.match(/(?:с|от|со)\s*(\d{1,2}[.\-\/]\d{1,2}[.\-\/]\d{2,4})/i);
+  if (m) {
+    const start = isValidDateParts(m[1].split(/[.\-\/]/)[0], m[1].split(/[.\-\/]/)[1], m[1].split(/[.\-\/]/)[2]);
+    if (start) {
+      const later = dates.find(dd => compareDates(dd, start) > 0) || null;
+      return { start, end: later };
+    }
+  }
+
+  if (dates.length >= 2) return { start: dates[0], end: dates[dates.length - 1] };
+  if (dates.length === 1) return { start: dates[0], end: null };
+  return { start: null, end: null };
+}
+
+/** Начало/конец действия по данным срока действия. */
 function extractStartEnd(text) {
-  const lines = String(text).split(/\r?\n/);
-  // 1) строка со словом «срок»/«действ» и датой — приоритет
+  const lines = String(text).split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(Boolean);
   for (const ln of lines) {
-    if (/(срок|действ)/i.test(ln) && /\d{1,2}[.\-\/]\d{1,2}[.\-\/]\d{2,4}/.test(ln)) {
-      const dates = [];
-      for (const m of ln.matchAll(/(\d{1,2}[.\-\/]\d{1,2}[.\-\/]\d{2,4})/g)) {
-        const parts = m[1].split(/[.\-\/]/);
-        const v = isValidDateParts(parts[0], parts[1], parts[2]);
-        if (v) dates.push(v);
-      }
-      if (dates.length) return { start: dates[0], end: dates[dates.length - 1] };
+    if (!/(срок|действ|валид|период|начает|вступает)/i.test(ln)) continue;
+    const dates = extractDates(ln);
+    const res = parseValidityLine(ln);
+    // срок без дат: честные null, не подставляем дату договора как срок
+    if (!res.start && !res.end && !dates.length) return { start: null, end: null };
+    const duration = parseDuration(ln);
+    if (res.start && !res.end && duration) {
+      res.end = addDuration(res.start, duration);
     }
+    return { start: res.start || null, end: res.end || null };
   }
-  // 2) любая строка со словами «срок»/«действ» + фолбэк на все даты
-  for (const ln of lines) {
-    if (/(срок|действ|начал|период)/i.test(ln) && /\d{1,2}[.\-\/]\d{1,2}[.\-\/]\d{2,4}/.test(ln)) {
-      const dates = [];
-      for (const m of ln.matchAll(/(\d{1,2}[.\-\/]\d{1,2}[.\-\/]\d{2,4})/g)) {
-        const parts = m[1].split(/[.\-\/]/);
-        const v = isValidDateParts(parts[0], parts[1], parts[2]);
-        if (v) dates.push(v);
-      }
-      if (dates.length) return { start: dates[0], end: dates[dates.length - 1] };
-    }
-  }
+  // fallback: нет строки со сроком — берём все даты
   const all = extractDates(text);
   if (!all.length) return { start: null, end: null };
-  return { start: all[0].value, end: all[all.length - 1].value };
+  return { start: all[0].value, end: all.length > 1 ? all[all.length - 1].value : null };
 }
 
 /** Строка об условиях оплаты. */
@@ -204,7 +303,11 @@ function extractPenalties(text) {
 /** Все извлечённые пункты для документа. */
 function extractAll(text) {
   const result = {};
-  result.counterparty = extractCounterparty(text);
+  const roles = extractRoles(text);
+  result.supplier = roles.supplier || null;
+  result.buyer = roles.buyer || null;
+  // краткая запись «контрагент» для обратной совместимости (совпадение допсоглашений, отображение)
+  result.counterparty = roles.supplier || roles.buyer || extractCounterparty(text);
   result.number = extractNumber(text);
   result.date = extractDate(text);
   result.subject = extractSubject(text);
@@ -216,16 +319,21 @@ function extractAll(text) {
   result.start_date = start;
   result.end_date = end;
 
+  const startDateValid = start && end && parseDate(end) && parseDate(start) && parseDate(end) > parseDate(start);
+  const duration = startDateValid ? durationBetween(start, end) : null;
   const validityLine = extractValidityLine(text);
-  if (validityLine) {
-    result.validity = validityLine;
-  } else if (start && end) {
-    const d = durationBetween(start, end);
-    result.validity = `Срок: с ${start} по ${end}${d ? ' (' + d.text + ')' : ''}`;
-  }
   if (start && end) {
-    const d = durationBetween(start, end);
-    if (d) result.validity = result.validity ? `${result.validity} — ${d.text}` : `Срок: с ${start} по ${end} (${d.text})`;
+    result.validity = duration
+      ? `Срок: с ${start} по ${end} — ${duration.text}`
+      : `Срок: с ${start} по ${end}`;
+  } else if (start && !end) {
+    result.validity = `Срок с ${start}`;
+  } else if (!start && end) {
+    result.validity = `Действует до ${end}`;
+  } else if (validityLine) {
+    result.validity = validityLine;
+  } else {
+    result.validity = null;
   }
   return result;
 }
@@ -376,6 +484,8 @@ module.exports = {
   extractDate,
   extractNumber,
   extractCounterparty,
+  extractRoles,
+  findAllCompanies,
   extractSubject,
   extractAmount,
   extractPayment,
@@ -383,6 +493,9 @@ module.exports = {
   extractExtension,
   extractStartEnd,
   extractValidityLine,
+  parseValidityLine,
+  parseDuration,
+  addDuration,
   durationBetween,
   normalizeName,
   namesMatch,

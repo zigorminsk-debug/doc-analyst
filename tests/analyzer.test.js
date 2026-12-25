@@ -61,7 +61,7 @@ test('analyzeFolder: главный документ + допсоглашени�
     folderPath: '/docs',
     documents,
     primaryPath: '/docs/договор-12-2026.txt',
-    selectedPointIds: ['counterparty', 'number', 'date', 'validity', 'end_date', 'amount', 'subject']
+    selectedPointIds: ['supplier', 'number', 'date', 'validity', 'end_date', 'amount', 'subject']
   });
   assert.ok(result);
   assert.strictEqual(result.stats.matchedAddenda, 1);

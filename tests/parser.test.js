@@ -24,6 +24,57 @@ test('extractAll: контрагент', () => {
   assert.strictEqual(r.counterparty, 'ООО «Альфа»');
 });
 
+test('extractAll: поставщик и покупатель', () => {
+  const r = parser.extractAll(CONTRACT);
+  assert.strictEqual(r.supplier, 'ООО «Альфа»');
+  assert.strictEqual(r.buyer, 'ООО «Бета»');
+});
+
+test('extractRoles: первая фирма = поставщик, вторая = покупатель (без явных ролей)', () => {
+  const TEXT = `ДОГОВОР № 5-2026
+от 01.02.2026
+ООО «Ромашка» и ООО «Заря»
+1. Предмет. Поставка товара.`;
+  const r = parser.extractRoles(TEXT);
+  assert.strictEqual(r.supplier, 'ООО «Ромашка»');
+  assert.strictEqual(r.buyer, 'ООО «Заря»');
+});
+
+test('extractRoles: одна фирма в обоих ролях — покупатель не дублируется', () => {
+  const TEXT = `ДОГОВОР № 6-2026
+ООО «Альфа» именуется в дальнейшем «Поставщик», с одной стороны, и ООО «Альфа» именуемое в дальнейшем «Покупатель», с другой стороны.`;
+  const roles = parser.extractRoles(TEXT);
+  assert.strictEqual(roles.supplier, 'ООО «Альфа»');
+  assert.strictEqual(roles.buyer, null);
+});
+
+test('extractAll: срок — даты в нижнем регистре без месяцев в строках с сроком', () => {
+  const TXT = `ДОГОВОР № 9
+от 10.01.2026
+Срок действия — 2 года
+1. Предмет: поставка товара.`;
+  const r = parser.extractAll(TXT);
+  assert.strictEqual(r.start_date, null);
+  assert.strictEqual(r.end_date, null);
+  assert.match(r.validity, /2 года/);
+});
+
+test('extractAll: срок с датой и длительностью дополняется вычислением конечной даты', () => {
+  const TXT = `ДОГОВОР № 9
+от 10.01.2026
+Срок действия — 2 года, с 10.01.2026 по 10.01.2028.`;
+  const r = parser.extractAll(TXT);
+  assert.strictEqual(r.start_date, '10.01.2026');
+  assert.strictEqual(r.end_date, '10.01.2028');
+});
+
+test('extractAll: срок «продлен до» — конечная дата', () => {
+  const TXT = `ДОПОЛНИТЕЛЬНОЕ СОГЛАШЕНИЕ № 1
+Срок действия договора продлевается до 01.03.2028.`;
+  const r = parser.extractAll(TXT);
+  assert.strictEqual(r.end_date, '01.03.2028');
+});
+
 test('extractAll: номер и дата договора', () => {
   const r = parser.extractAll(CONTRACT);
   assert.strictEqual(r.number, '12/2026-П');
@@ -41,7 +92,7 @@ test('extractAll: сумма, сроки, оплата, штрафы', () => {
   assert.match(r.amount, /2 350 000/);
   assert.strictEqual(r.start_date, '01.03.2026');
   assert.strictEqual(r.end_date, '01.03.2027');
-  assert.match(r.validity, /Срок действия договора/);
+  assert.match(r.validity, /Срок: с 01\.03\.2026 по 01\.03\.2027/);
   assert.match(r.payment, /Оплата производится/);
   assert.match(r.penalties, /штраф/i);
 });
