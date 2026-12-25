@@ -209,6 +209,7 @@ select, input { font: inherit; }
 .main::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 8px; border: 2px solid var(--main-bg); }
 
 .welcome { flex: 1; display: flex; align-items: center; justify-content: center; padding: 40px; }
+.welcome[hidden] { display: none; }
 .welcome-hero { text-align: center; max-width: 640px; padding: 48px 32px; border-radius: 22px; background: linear-gradient(180deg, #131f3d, #0d1526); color: #e2e8f0; box-shadow: 0 24px 60px rgba(15,23,42,.35); }
 .welcome-icon { width: 112px; height: 112px; border-radius: 26px; margin-bottom: 18px; box-shadow: 0 14px 40px rgba(0,0,0,.45); }
 .welcome-hero h1 { margin: 0 0 14px; font-size: 30px; color: #fff; }
@@ -412,7 +413,7 @@ select, input { font: inherit; }
 }
 @media print {
   body { background: #fff; font-family: Georgia, serif; }
-  .sidebar, #welcome, .topbar, .card, .main, #modal-backdrop { display: none !important; }
+  .sidebar, #welcome, .topbar, .card, .main, #modal-backdrop, #empty-content { display: none !important; }
   #app, .main { display: block !important; height: auto; overflow: visible; background: #fff; width: 100%; }
   #content { display: block !important; padding: 0; max-width: none; margin: 0; width: 100%; gap: 0; }
   #journal-section { display: block !important; border: none; box-shadow: none; background: #fff; padding: 0; margin: 0; border-radius: 0; }

@@ -63,6 +63,15 @@
     return `<span class="${cls} ${extraClass || ''}">${text}</span>`;
   }
 
+  function plural(n, one, few, many) {
+    const m = Math.abs(n) % 100;
+    const d = m % 10;
+    if (m > 10 && m < 20) return many;
+    if (d > 1 && d < 5) return few;
+    if (d === 1) return one;
+    return many;
+  }
+
   function primaryDoc() {
     return state.documents.find(d => d.path === state.primaryPath) || state.documents[0] || null;
   }
@@ -272,7 +281,7 @@
     const addCount = docs.filter(d => d.type === 'допсоглашение').length;
     const contractCount = docs.filter(d => d.type === 'договор').length;
     const total = docs.length;
-    $('topbar-sub').textContent = `${total} документов · ${contractCount} договора · ${addCount} допсоглашений`;
+    $('topbar-sub').textContent = `${total} ${plural(total, 'документ', 'документа', 'документов')} · ${contractCount} ${plural(contractCount, 'договор', 'договора', 'договоров')} · ${addCount} ${plural(addCount, 'допсоглашение', 'допсоглашения', 'допсоглашений')}`;
   }
 
   function renderPrimarySelect() {
